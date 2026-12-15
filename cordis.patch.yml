@@ -1,0 +1,11 @@
+# dsh-screenshot v0.1 bundle patch
+- insert:
+    - id: screenshot
+      name: "dsh-screenshot"
+      config:
+        enabled: true
+        hideWindowByDefault: false
+        autoAnnotate: true
+        copyToClipboard: true
+        shortcutEnabled: true
+        playSound: false

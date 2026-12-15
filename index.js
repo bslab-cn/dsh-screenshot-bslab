@@ -1,0 +1,443 @@
+import { execFile } from "node:child_process";
+import crypto from "node:crypto";
+import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export const name = "dsh-screenshot";
+export const inject = [];
+
+export const DEFAULT_CONFIG = Object.freeze({
+  enabled: true,
+  hideWindowByDefault: false,
+  autoAnnotate: true,
+  copyToClipboard: true,
+  shortcutEnabled: true,
+  playSound: false,
+});
+
+const MAX_CLIPBOARD_BODY_BYTES = 28 * 1024 * 1024;
+const CAPTURE_TIMEOUT_MS = 180_000;
+const HIDE_WINDOW_DELAY_MS = 240;
+
+export function normalizeScreenshotConfig(raw = {}) {
+  const boolOr = (val, fallback) => (typeof val === "boolean" ? val : fallback);
+  return {
+    enabled: boolOr(raw?.enabled, DEFAULT_CONFIG.enabled),
+    hideWindowByDefault: boolOr(raw?.hideWindowByDefault, DEFAULT_CONFIG.hideWindowByDefault),
+    autoAnnotate: boolOr(raw?.autoAnnotate, DEFAULT_CONFIG.autoAnnotate),
+    copyToClipboard: boolOr(raw?.copyToClipboard, DEFAULT_CONFIG.copyToClipboard),
+    shortcutEnabled: boolOr(raw?.shortcutEnabled, DEFAULT_CONFIG.shortcutEnabled),
+    playSound: boolOr(raw?.playSound, DEFAULT_CONFIG.playSound),
+  };
+}
+
+/**
+ * Parse width & height from a standard PNG buffer header (IHDR chunk).
+ */
+export function parsePngDimensions(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 24) return { width: 0, height: 0 };
+  const isPng =
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a;
+  if (!isPng) return { width: 0, height: 0 };
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
+
+export function buildScreenshotFilename(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const y = now.getFullYear();
+  const m = pad(now.getMonth() + 1);
+  const d = pad(now.getDate());
+  const hh = pad(now.getHours());
+  const mm = pad(now.getMinutes());
+  const ss = pad(now.getSeconds());
+  return `dsh-screenshot-${y}${m}${d}-${hh}${mm}${ss}.png`;
+}
+
+export function decodePngDataUrl(dataUrl) {
+  if (typeof dataUrl !== "string") return null;
+  const trimmed = dataUrl.trim();
+  const prefix = "data:image/png;base64,";
+  if (!trimmed.startsWith(prefix)) return null;
+  const b64 = trimmed.slice(prefix.length);
+  if (!b64) return null;
+  try {
+    const buf = Buffer.from(b64, "base64");
+    if (buf.length < 24) return null;
+    const { width, height } = parsePngDimensions(buf);
+    if (width <= 0 || height <= 0) return null;
+    return buf;
+  } catch {
+    return null;
+  }
+}
+
+export function buildScreencaptureArgs(outputPath, options = {}) {
+  const args = ["-i"];
+  if (!options.playSound) {
+    args.push("-x");
+  }
+  args.push("-t", "png", outputPath);
+  return args;
+}
+
+function execFileAsync(cmd, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, { timeout: CAPTURE_TIMEOUT_MS, ...options }, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+        return;
+      }
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export async function setDshWindowVisible(visible, execImpl = execFileAsync) {
+  if (process.platform !== "darwin") return false;
+  const script = visible
+    ? 'tell application "DeepSeek Harness" to activate'
+    : 'tell application "System Events" to if exists process "DeepSeek Harness" then set visible of process "DeepSeek Harness" to false';
+  try {
+    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 5000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAsync) {
+  if (process.platform !== "darwin") {
+    return { ok: false, error: "当前仅支持 macOS 系统剪贴板写入" };
+  }
+  if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 24) {
+    return { ok: false, error: "无效的 PNG 图片数据" };
+  }
+  const tmpPath = join(
+    tmpdir(),
+    `dsh-screenshot-clip-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
+  );
+  try {
+    writeFileSync(tmpPath, pngBuffer);
+    const escapedPath = tmpPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const script = `set the clipboard to (read (POSIX file "${escapedPath}") as «class PNGf»)`;
+    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || "写入系统剪贴板失败" };
+  } finally {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {}
+  }
+}
+
+export async function captureInteractiveScreenshot(options = {}, deps = {}) {
+  const platform = deps.platform ?? process.platform;
+  if (platform !== "darwin") {
+    return {
+      ok: false,
+      cancelled: false,
+      error: "当前版本仅支持 macOS 原生框选截图（screencapture）",
+    };
+  }
+
+  const execImpl = deps.execImpl ?? execFileAsync;
+  const sleepImpl = deps.sleepImpl ?? sleep;
+  const hideWindow = Boolean(options.hideWindow);
+  const copyToClipboard = Boolean(options.copyToClipboard);
+  const playSound = Boolean(options.playSound);
+
+  const tmpPath =
+    deps.tmpPath ??
+    join(tmpdir(), `dsh-screenshot-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`);
+
+  let hidWindow = false;
+  try {
+    if (hideWindow) {
+      hidWindow = await setDshWindowVisible(false, execImpl);
+      if (hidWindow) {
+        await sleepImpl(HIDE_WINDOW_DELAY_MS);
+      }
+    }
+
+    const args = buildScreencaptureArgs(tmpPath, { playSound });
+    try {
+      await execImpl("/usr/sbin/screencapture", args, { timeout: CAPTURE_TIMEOUT_MS });
+    } catch (err) {
+      // macOS screencapture exits with code 1 when the user presses Esc to cancel,
+      // or if Screen Recording permission is denied. Check whether file exists first.
+      if (!existsSync(tmpPath)) {
+        const stderrText = String(err?.stderr || "").toLowerCase();
+        if (
+          stderrText.includes("could not create image") ||
+          stderrText.includes("permission") ||
+          stderrText.includes("not permitted")
+        ) {
+          return {
+            ok: false,
+            cancelled: false,
+            error: "截屏权限不足，请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中允许 DeepSeek Harness 截屏",
+          };
+        }
+        return { ok: true, cancelled: true };
+      }
+    }
+
+    if (!existsSync(tmpPath)) {
+      return { ok: true, cancelled: true };
+    }
+
+    const st = statSync(tmpPath);
+    if (!st.isFile() || st.size <= 0) {
+      return { ok: true, cancelled: true };
+    }
+
+    const buf = readFileSync(tmpPath);
+    const { width, height } = parsePngDimensions(buf);
+    if (width <= 0 || height <= 0) {
+      return { ok: false, cancelled: false, error: "截图文件格式异常，请重试" };
+    }
+
+    let clipboardWritten = false;
+    if (copyToClipboard) {
+      const clipRes = await writePngBufferToClipboard(buf, execImpl);
+      clipboardWritten = Boolean(clipRes.ok);
+    }
+
+    return {
+      ok: true,
+      cancelled: false,
+      filename: buildScreenshotFilename(),
+      mimeType: "image/png",
+      width,
+      height,
+      bytes: buf.length,
+      clipboardWritten,
+      dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
+    };
+  } finally {
+    try {
+      if (existsSync(tmpPath)) unlinkSync(tmpPath);
+    } catch {}
+    if (hidWindow) {
+      await setDshWindowVisible(true, execImpl);
+    }
+  }
+}
+
+function checkDshConnectionRejection(connection, req) {
+  if (!connection) return 403;
+  if (typeof connection.requestRejection === "function") {
+    return connection.requestRejection(req);
+  }
+  if (typeof connection.admit === "function") {
+    const res = connection.admit(req);
+    if (res && typeof res === "object" && res.ok === false) {
+      return typeof res.status === "number" ? res.status : 403;
+    }
+    if (res === false) return 403;
+    return undefined;
+  }
+  return 403;
+}
+
+export function guardDshRouteHandler(connection, handler) {
+  return (req, res) => {
+    const rejection = checkDshConnectionRejection(connection, req);
+    if (rejection !== undefined) {
+      res.writeHead(rejection, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+      });
+      res.end(rejection === 401 ? "unauthorized" : "forbidden");
+      return;
+    }
+    return handler(req, res);
+  };
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "X-Content-Type-Options": "nosniff",
+    "Cache-Control": "no-store",
+  });
+  res.end(body);
+}
+
+function readJsonBody(req, maxBytes = 64 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    let settled = false;
+    req.on("data", (chunk) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        settled = true;
+        reject(new Error("请求体过大"));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString("utf8").trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        resolve(JSON.parse(raw));
+      } catch {
+        reject(new Error("无效的 JSON 请求体"));
+      }
+    });
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
+  });
+}
+
+function hasDshConnectionGate(connection) {
+  return Boolean(
+    connection &&
+      (typeof connection.requestRejection === "function" || typeof connection.admit === "function"),
+  );
+}
+
+export function mountScreenshotRoutes(scope, webServer, connection, config) {
+  if (!webServer || typeof webServer.register !== "function") return false;
+  if (!hasDshConnectionGate(connection)) return false;
+  if (globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__) return true;
+  globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = true;
+
+  let captureInFlight = false;
+
+  const routes = [
+    {
+      kind: "exact",
+      path: "/plugins/dsh-screenshot/health",
+      handler: guardDshRouteHandler(connection, (req, res) => {
+        if (req.method !== "GET") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          plugin: name,
+          platform: process.platform,
+          supported: process.platform === "darwin",
+          busy: captureInFlight,
+          config,
+        });
+      }),
+    },
+    {
+      kind: "exact",
+      path: "/plugins/dsh-screenshot/capture",
+      handler: guardDshRouteHandler(connection, async (req, res) => {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        if (captureInFlight) {
+          sendJson(res, 409, { ok: false, busy: true, error: "已有截图正在进行中，请先完成或按 Esc 取消" });
+          return;
+        }
+        captureInFlight = true;
+        try {
+          const body = await readJsonBody(req, 16 * 1024);
+          const result = await captureInteractiveScreenshot({
+            hideWindow: typeof body.hideWindow === "boolean" ? body.hideWindow : config.hideWindowByDefault,
+            copyToClipboard: typeof body.copyToClipboard === "boolean" ? body.copyToClipboard : false,
+            playSound: typeof body.playSound === "boolean" ? body.playSound : config.playSound,
+          });
+          sendJson(res, result.ok ? 200 : 500, result);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err?.message || "截图请求失败" });
+        } finally {
+          captureInFlight = false;
+        }
+      }),
+    },
+    {
+      kind: "exact",
+      path: "/plugins/dsh-screenshot/clipboard",
+      handler: guardDshRouteHandler(connection, async (req, res) => {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        try {
+          const body = await readJsonBody(req, MAX_CLIPBOARD_BODY_BYTES);
+          const pngBuf = decodePngDataUrl(body?.dataUrl);
+          if (!pngBuf) {
+            sendJson(res, 400, { ok: false, error: "无效的 PNG dataUrl" });
+            return;
+          }
+          const clipRes = await writePngBufferToClipboard(pngBuf);
+          sendJson(res, clipRes.ok ? 200 : 500, clipRes);
+        } catch (err) {
+          sendJson(res, 400, { ok: false, error: err?.message || "写入剪贴板失败" });
+        }
+      }),
+    },
+  ];
+
+  const disposers = routes.map((route) => webServer.register(route));
+  if (typeof scope?.effect === "function") {
+    scope.effect(() => () => {
+      globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
+      for (const dispose of disposers) {
+        try {
+          if (typeof dispose === "function") dispose();
+          else dispose?.dispose?.();
+        } catch {}
+      }
+    });
+  }
+  return true;
+}
+
+export function apply(ctx, rawConfig = {}) {
+  const config = normalizeScreenshotConfig(rawConfig);
+  if (!config.enabled) return;
+
+  let routesMounted = false;
+  const directWeb = ctx?.webServer ?? ctx?.get?.("webServer");
+  const directConn = ctx?.connection ?? ctx?.get?.("connection");
+  if (directWeb && directConn) {
+    routesMounted = mountScreenshotRoutes(ctx, directWeb, directConn, config);
+  }
+  if (!routesMounted && typeof ctx?.inject === "function") {
+    ctx.inject(["webServer", "connection"], (sub) => {
+      if (routesMounted) return;
+      const ws = sub?.webServer ?? sub?.get?.("webServer") ?? ctx?.get?.("webServer");
+      const conn = sub?.connection ?? sub?.get?.("connection") ?? ctx?.get?.("connection");
+      routesMounted = mountScreenshotRoutes(sub, ws, conn, config);
+    });
+  }
+}
