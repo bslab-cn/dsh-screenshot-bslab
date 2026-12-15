@@ -1,93 +1,111 @@
-/**
- * dsh-screenshot client plugin
- * 微信风格一键截图：输入框快捷按钮 + 快捷键 + 轻量标注浮层 + 自动插进聊天输入框附件栏
- */
+window.__ModuleLoader__.load({
+  id: "dsh-screenshot",
+  factory: (require) => {
+    var module = { exports: {} };
+    var exports = module.exports;
+    Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
-const STORAGE_KEY = "dsh-screenshot:prefs:v1";
-const STYLE_ID = "dsh-screenshot-styles";
-const MODAL_ROOT_ID = "dsh-screenshot-modal-root";
-const TOAST_ROOT_ID = "dsh-screenshot-toast-root";
+    const name = "dsh-screenshot";
+    const inject = ["slots"];
 
-const DEFAULT_PREFS = Object.freeze({
-  autoAnnotate: true,
-  hideWindowByDefault: false,
-  copyToClipboard: true,
-  shortcutEnabled: true,
-  playSound: false,
-});
+    const STORAGE_KEY = "dsh-screenshot:prefs:v1";
+    const STYLE_ID = "dsh-screenshot-styles";
+    const MODAL_ROOT_ID = "dsh-screenshot-modal-root";
+    const TOAST_ROOT_ID = "dsh-screenshot-toast-root";
 
-const PALETTE = [
-  { id: "red", value: "#ef4444", label: "红色" },
-  { id: "amber", value: "#f59e0b", label: "橙黄" },
-  { id: "blue", value: "#3b82f6", label: "蓝色" },
-  { id: "green", value: "#10b981", label: "绿色" },
-  { id: "white", value: "#ffffff", label: "白色" },
-  { id: "black", value: "#111827", label: "黑色" },
-];
+    const DEFAULT_PREFS = Object.freeze({
+      autoAnnotate: true,
+      hideWindowByDefault: false,
+      copyToClipboard: true,
+      shortcutEnabled: true,
+      playSound: false,
+    });
 
-const STROKE_SIZES = [
-  { id: "sm", value: 3, label: "细" },
-  { id: "md", value: 5, label: "中" },
-  { id: "lg", value: 9, label: "粗" },
-];
+    const PALETTE = [
+      { id: "red", value: "#ef4444", label: "红色" },
+      { id: "amber", value: "#f59e0b", label: "橙黄" },
+      { id: "blue", value: "#3b82f6", label: "蓝色" },
+      { id: "green", value: "#10b981", label: "绿色" },
+      { id: "white", value: "#ffffff", label: "白色" },
+      { id: "black", value: "#111827", label: "黑色" },
+    ];
 
-function getReact() {
-  return globalThis.React || null;
-}
+    const STROKE_SIZES = [
+      { id: "sm", value: 3, label: "细" },
+      { id: "md", value: 5, label: "中" },
+      { id: "lg", value: 9, label: "粗" },
+    ];
 
-function loadPrefs() {
-  try {
-    const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    const parsed = JSON.parse(raw);
-    return {
-      autoAnnotate: typeof parsed?.autoAnnotate === "boolean" ? parsed.autoAnnotate : DEFAULT_PREFS.autoAnnotate,
-      hideWindowByDefault:
-        typeof parsed?.hideWindowByDefault === "boolean"
-          ? parsed.hideWindowByDefault
-          : DEFAULT_PREFS.hideWindowByDefault,
-      copyToClipboard:
-        typeof parsed?.copyToClipboard === "boolean" ? parsed.copyToClipboard : DEFAULT_PREFS.copyToClipboard,
-      shortcutEnabled:
-        typeof parsed?.shortcutEnabled === "boolean" ? parsed.shortcutEnabled : DEFAULT_PREFS.shortcutEnabled,
-      playSound: typeof parsed?.playSound === "boolean" ? parsed.playSound : DEFAULT_PREFS.playSound,
-    };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
-}
+    function getReact() {
+      try {
+        const mod = require("react");
+        return mod?.default || mod || null;
+      } catch {
+        return globalThis.React || null;
+      }
+    }
 
-function savePrefs(next) {
-  try {
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {}
-}
+    function loadPrefs() {
+      try {
+        const raw = globalThis.localStorage?.getItem(STORAGE_KEY);
+        if (!raw) return { ...DEFAULT_PREFS };
+        const parsed = JSON.parse(raw);
+        return {
+          autoAnnotate:
+            typeof parsed?.autoAnnotate === "boolean"
+              ? parsed.autoAnnotate
+              : DEFAULT_PREFS.autoAnnotate,
+          hideWindowByDefault:
+            typeof parsed?.hideWindowByDefault === "boolean"
+              ? parsed.hideWindowByDefault
+              : DEFAULT_PREFS.hideWindowByDefault,
+          copyToClipboard:
+            typeof parsed?.copyToClipboard === "boolean"
+              ? parsed.copyToClipboard
+              : DEFAULT_PREFS.copyToClipboard,
+          shortcutEnabled:
+            typeof parsed?.shortcutEnabled === "boolean"
+              ? parsed.shortcutEnabled
+              : DEFAULT_PREFS.shortcutEnabled,
+          playSound:
+            typeof parsed?.playSound === "boolean" ? parsed.playSound : DEFAULT_PREFS.playSound,
+        };
+      } catch {
+        return { ...DEFAULT_PREFS };
+      }
+    }
 
-const prefListeners = new Set();
-let currentPrefs = loadPrefs();
+    function savePrefs(next) {
+      try {
+        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+    }
 
-function updatePrefs(patch) {
-  currentPrefs = { ...currentPrefs, ...patch };
-  savePrefs(currentPrefs);
-  for (const fn of prefListeners) {
-    try {
-      fn(currentPrefs);
-    } catch {}
-  }
-  return currentPrefs;
-}
+    const prefListeners = new Set();
+    let currentPrefs = loadPrefs();
 
-function subscribePrefs(fn) {
-  prefListeners.add(fn);
-  return () => prefListeners.delete(fn);
-}
+    function updatePrefs(patch) {
+      currentPrefs = { ...currentPrefs, ...patch };
+      savePrefs(currentPrefs);
+      for (const fn of prefListeners) {
+        try {
+          fn(currentPrefs);
+        } catch {}
+      }
+      return currentPrefs;
+    }
 
-function ensureStyles() {
-  if (typeof document === "undefined") return;
-  if (document.getElementById(STYLE_ID)) return;
-  const style = document.createElement("style");
-  style.id = STYLE_ID;
-  style.textContent = `
+    function subscribePrefs(fn) {
+      prefListeners.add(fn);
+      return () => prefListeners.delete(fn);
+    }
+
+    function ensureStyles() {
+      if (typeof document === "undefined") return;
+      if (document.getElementById(STYLE_ID)) return;
+      const style = document.createElement("style");
+      style.id = STYLE_ID;
+      style.textContent = `
 .dsh-ss-wrap {
   position: relative;
   display: inline-flex;
@@ -101,16 +119,16 @@ function ensureStyles() {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
+  height: 26px;
   padding: 0 7px;
-  border: 1px solid rgba(128, 128, 128, 0.22);
+  border: 1px solid rgba(128, 128, 128, 0.24);
   background: transparent;
   color: inherit;
   border-radius: 7px 0 0 7px;
   cursor: pointer;
   font-size: 12px;
   line-height: 1;
-  opacity: 0.86;
+  opacity: 0.88;
   transition: background 0.15s ease, opacity 0.15s ease, border-color 0.15s ease;
 }
 .dsh-ss-btn:hover:not(:disabled) {
@@ -125,10 +143,10 @@ function ensureStyles() {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  width: 20px;
+  height: 26px;
+  width: 19px;
   padding: 0;
-  border: 1px solid rgba(128, 128, 128, 0.22);
+  border: 1px solid rgba(128, 128, 128, 0.24);
   border-left: none;
   background: transparent;
   color: inherit;
@@ -408,1066 +426,1066 @@ function ensureStyles() {
   background: rgba(45, 16, 19, 0.95);
 }
 `;
-  document.head.appendChild(style);
-}
-
-let toastTimer = null;
-function showToast(message, isError = false) {
-  if (typeof document === "undefined") return;
-  ensureStyles();
-  let el = document.getElementById(TOAST_ROOT_ID);
-  if (!el) {
-    el = document.createElement("div");
-    el.id = TOAST_ROOT_ID;
-    document.body.appendChild(el);
-  }
-  el.className = `dsh-ss-toast${isError ? " err" : ""}`;
-  el.textContent = message;
-  el.style.display = "block";
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    if (el) el.style.display = "none";
-  }, isError ? 4200 : 2400);
-}
-
-function dataUrlToFile(dataUrl, filename = "dsh-screenshot.png") {
-  const parts = String(dataUrl).split(",");
-  const mimeMatch = parts[0]?.match(/data:([^;]+);/);
-  const mime = mimeMatch ? mimeMatch[1] : "image/png";
-  const binary = atob(parts[1] || "");
-  const len = binary.length;
-  const bytes = new Uint8Array(len);
-  for (let i = 0; i < len; i += 1) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new File([bytes], filename, { type: mime, lastModified: Date.now() });
-}
-
-function isVisibleElement(el) {
-  if (!el || typeof el.getBoundingClientRect !== "function") return false;
-  const rect = el.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return false;
-  const cs = globalThis.getComputedStyle?.(el);
-  if (cs && (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0")) return false;
-  return true;
-}
-
-function findComposerTarget() {
-  if (typeof document === "undefined") return null;
-  const selectors = [
-    'textarea[data-testid*="composer"]',
-    "[data-composer] textarea",
-    '[data-composer] [role="textbox"][contenteditable="true"]',
-    '[data-composer-input]',
-    '[role="textbox"][contenteditable="true"]',
-    '[contenteditable="true"]',
-    "textarea",
-  ];
-  for (const sel of selectors) {
-    const list = Array.from(document.querySelectorAll(sel)).filter((el) => {
-      if (el.closest?.(`#${MODAL_ROOT_ID}`)) return false;
-      return isVisibleElement(el);
-    });
-    if (list.length > 0) {
-      // Pick the bottom-most visible input (most likely the active chat composer)
-      list.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
-      return list[0];
+      document.head.appendChild(style);
     }
-  }
-  return null;
-}
 
-function findComposerFileInput(composerEl) {
-  if (typeof document === "undefined") return null;
-  const scopes = [];
-  if (composerEl) {
-    const form = composerEl.closest?.("form, [data-composer], section, footer");
-    if (form) scopes.push(form);
-    if (composerEl.parentElement?.parentElement) scopes.push(composerEl.parentElement.parentElement);
-  }
-  scopes.push(document);
+    let toastTimer = null;
+    function showToast(message, isError = false) {
+      if (typeof document === "undefined") return;
+      ensureStyles();
+      let el = document.getElementById(TOAST_ROOT_ID);
+      if (!el) {
+        el = document.createElement("div");
+        el.id = TOAST_ROOT_ID;
+        document.body.appendChild(el);
+      }
+      el.className = `dsh-ss-toast${isError ? " err" : ""}`;
+      el.textContent = message;
+      el.style.display = "block";
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        if (el) el.style.display = "none";
+      }, isError ? 4200 : 2400);
+    }
 
-  for (const root of scopes) {
-    const inputs = Array.from(root.querySelectorAll('input[type="file"]')).filter((inp) => {
-      if (inp.disabled) return false;
-      const accept = String(inp.getAttribute("accept") || "").toLowerCase();
-      return !accept || accept.includes("image") || accept.includes("png") || accept.includes("*");
-    });
-    if (inputs.length > 0) return inputs[0];
-  }
-  return null;
-}
+    function dataUrlToFile(dataUrl, filename = "dsh-screenshot.png") {
+      const parts = String(dataUrl).split(",");
+      const mimeMatch = parts[0]?.match(/data:([^;]+);/);
+      const mime = mimeMatch ? mimeMatch[1] : "image/png";
+      const binary = atob(parts[1] || "");
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i += 1) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new File([bytes], filename, { type: mime, lastModified: Date.now() });
+    }
 
-/**
- * Inject the captured/annotated PNG File into DSH's chat composer attachment bar.
- * Strategy:
- *   1. Dispatch synthetic ClipboardEvent("paste") with File in DataTransfer on focused composer.
- *   2. If not prevented, try native <input type="file"> change injection inside composer.
- *   3. Fallback: synthetic DragEvent("drop") onto composer container.
- */
-export function attachImageToComposer(dataUrl, filename = "dsh-screenshot.png") {
-  if (typeof document === "undefined" || typeof DataTransfer === "undefined") {
-    return { ok: false, method: "none" };
-  }
-  let file;
-  try {
-    file = dataUrlToFile(dataUrl, filename);
-  } catch {
-    return { ok: false, method: "none" };
-  }
+    function isVisibleElement(el) {
+      if (!el || typeof el.getBoundingClientRect !== "function") return false;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const cs = globalThis.getComputedStyle?.(el);
+      if (cs && (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0")) {
+        return false;
+      }
+      return true;
+    }
 
-  const target = findComposerTarget();
-
-  // Method 1: Synthetic paste event on focused composer
-  if (target) {
-    try {
-      target.focus?.();
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      let evt;
-      if (typeof ClipboardEvent === "function") {
-        evt = new ClipboardEvent("paste", {
-          bubbles: true,
-          cancelable: true,
-          clipboardData: dt,
+    function findComposerTarget() {
+      if (typeof document === "undefined") return null;
+      const selectors = [
+        'textarea[data-testid*="composer"]',
+        "[data-composer] textarea",
+        '[data-composer] [role="textbox"][contenteditable="true"]',
+        "[data-composer-input]",
+        '[role="textbox"][contenteditable="true"]',
+        '[contenteditable="true"]',
+        "textarea",
+      ];
+      for (const sel of selectors) {
+        const list = Array.from(document.querySelectorAll(sel)).filter((el) => {
+          if (el.closest?.(`#${MODAL_ROOT_ID}`)) return false;
+          return isVisibleElement(el);
         });
-      } else {
-        evt = new Event("paste", { bubbles: true, cancelable: true });
-        Object.defineProperty(evt, "clipboardData", { value: dt, configurable: true });
+        if (list.length > 0) {
+          list.sort((a, b) => b.getBoundingClientRect().bottom - a.getBoundingClientRect().bottom);
+          return list[0];
+        }
       }
-      const notCancelled = target.dispatchEvent(evt);
-      // Many React/DSH paste handlers call preventDefault() when accepting an image attachment.
-      if (!notCancelled) {
-        return { ok: true, method: "paste" };
-      }
-    } catch {}
-  }
-
-  // Method 2: Composer <input type="file">
-  const fileInput = findComposerFileInput(target);
-  if (fileInput) {
-    try {
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
-      if (desc?.set) {
-        desc.set.call(fileInput, dt.files);
-      } else {
-        fileInput.files = dt.files;
-      }
-      fileInput.dispatchEvent(new Event("input", { bubbles: true }));
-      fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-      target?.focus?.();
-      return { ok: true, method: "file-input" };
-    } catch {}
-  }
-
-  // Method 3: Synthetic drop event onto composer container
-  if (target) {
-    try {
-      const dropZone = target.closest?.("[data-composer], form") || target;
-      const dt = new DataTransfer();
-      dt.items.add(file);
-      const dropEvt = new DragEvent("drop", {
-        bubbles: true,
-        cancelable: true,
-        dataTransfer: dt,
-      });
-      dropZone.dispatchEvent(dropEvt);
-      target.focus?.();
-      return { ok: true, method: "drop" };
-    } catch {}
-  }
-
-  return { ok: false, method: "none" };
-}
-
-async function postJson(url, payload) {
-  const resp = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify(payload || {}),
-  });
-  let data = null;
-  try {
-    data = await resp.json();
-  } catch {}
-  if (!resp.ok) {
-    const errMsg = data?.error || `请求失败（HTTP ${resp.status}）`;
-    const err = new Error(errMsg);
-    err.status = resp.status;
-    err.data = data;
-    throw err;
-  }
-  return data;
-}
-
-async function copyDataUrlToSystemClipboard(dataUrl) {
-  try {
-    const res = await postJson("/plugins/dsh-screenshot/clipboard", { dataUrl });
-    return Boolean(res?.ok);
-  } catch {
-    // Fallback to browser clipboard API if available
-    try {
-      if (navigator.clipboard?.write && typeof ClipboardItem === "function") {
-        const file = dataUrlToFile(dataUrl);
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
-        return true;
-      }
-    } catch {}
-    return false;
-  }
-}
-
-/* ==================== Canvas 标注渲染器 ==================== */
-
-function drawArrow(ctx, x1, y1, x2, y2, color, lineWidth) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const dist = Math.hypot(dx, dy);
-  if (dist < 4) return;
-  const angle = Math.atan2(dy, dx);
-  const headLen = Math.max(14, lineWidth * 3.8);
-  const headAngle = Math.PI / 6.5;
-
-  const shaftEndX = x2 - Math.cos(angle) * (headLen * 0.68);
-  const shaftEndY = y2 - Math.sin(angle) * (headLen * 0.68);
-
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = lineWidth;
-  ctx.lineCap = "round";
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(shaftEndX, shaftEndY);
-  ctx.stroke();
-
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - headLen * Math.cos(angle - headAngle), y2 - headLen * Math.sin(angle - headAngle));
-  ctx.lineTo(x2 - headLen * Math.cos(angle + headAngle), y2 - headLen * Math.sin(angle + headAngle));
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawMosaicStroke(ctx, baseCanvas, points, blockSize, radius) {
-  if (!baseCanvas || !points || points.length === 0) return;
-  const bw = baseCanvas.width;
-  const bh = baseCanvas.height;
-  const bctx = baseCanvas.getContext("2d", { willReadFrequently: true });
-  if (!bctx) return;
-
-  const visited = new Set();
-  for (const pt of points) {
-    const minBx = Math.max(0, Math.floor((pt.x - radius) / blockSize));
-    const maxBx = Math.min(Math.floor((bw - 1) / blockSize), Math.floor((pt.x + radius) / blockSize));
-    const minBy = Math.max(0, Math.floor((pt.y - radius) / blockSize));
-    const maxBy = Math.min(Math.floor((bh - 1) / blockSize), Math.floor((pt.y + radius) / blockSize));
-
-    for (let bx = minBx; bx <= maxBx; bx += 1) {
-      for (let by = minBy; by <= maxBy; by += 1) {
-        const key = `${bx},${by}`;
-        if (visited.has(key)) continue;
-        visited.add(key);
-
-        const px = bx * blockSize;
-        const py = by * blockSize;
-        const sw = Math.min(blockSize, bw - px);
-        const sh = Math.min(blockSize, bh - py);
-        const sampleX = Math.min(bw - 1, px + Math.floor(sw / 2));
-        const sampleY = Math.min(bh - 1, py + Math.floor(sh / 2));
-        const pixel = bctx.getImageData(sampleX, sampleY, 1, 1).data;
-        ctx.fillStyle = `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})`;
-        ctx.fillRect(px, py, sw, sh);
-      }
-    }
-  }
-}
-
-function drawAnnotationItem(ctx, baseCanvas, item, scale = 1) {
-  if (!item) return;
-  const lw = Math.max(1, (item.lineWidth || 4) * scale);
-
-  if (item.type === "rect") {
-    const x = Math.min(item.x1, item.x2) * scale;
-    const y = Math.min(item.y1, item.y2) * scale;
-    const w = Math.abs(item.x2 - item.x1) * scale;
-    const h = Math.abs(item.y2 - item.y1) * scale;
-    ctx.save();
-    ctx.strokeStyle = item.color;
-    ctx.lineWidth = lw;
-    ctx.lineJoin = "round";
-    ctx.strokeRect(x, y, w, h);
-    ctx.restore();
-    return;
-  }
-
-  if (item.type === "arrow") {
-    drawArrow(ctx, item.x1 * scale, item.y1 * scale, item.x2 * scale, item.y2 * scale, item.color, lw);
-    return;
-  }
-
-  if (item.type === "pen") {
-    if (!item.points || item.points.length < 2) return;
-    ctx.save();
-    ctx.strokeStyle = item.color;
-    ctx.lineWidth = lw;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.beginPath();
-    ctx.moveTo(item.points[0].x * scale, item.points[0].y * scale);
-    for (let i = 1; i < item.points.length; i += 1) {
-      ctx.lineTo(item.points[i].x * scale, item.points[i].y * scale);
-    }
-    ctx.stroke();
-    ctx.restore();
-    return;
-  }
-
-  if (item.type === "mosaic") {
-    const scaledPoints = (item.points || []).map((p) => ({ x: p.x * scale, y: p.y * scale }));
-    const blockSize = Math.max(8, Math.round((item.blockSize || 12) * scale));
-    const radius = Math.max(10, Math.round((item.radius || 16) * scale));
-    drawMosaicStroke(ctx, baseCanvas, scaledPoints, blockSize, radius);
-    return;
-  }
-
-  if (item.type === "text" && item.text) {
-    const fontSize = Math.max(14, Math.round((item.fontSize || 20) * scale));
-    ctx.save();
-    ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
-    ctx.textBaseline = "top";
-    ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.14));
-    ctx.strokeStyle = item.color === "#111827" ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.72)";
-    ctx.fillStyle = item.color;
-    const x = item.x * scale;
-    const y = item.y * scale;
-    ctx.strokeText(item.text, x, y);
-    ctx.fillText(item.text, x, y);
-    ctx.restore();
-  }
-}
-
-/* ==================== 轻量标注浮层（纯 DOM + Canvas） ==================== */
-
-function openAnnotationModal(captureResult, prefs) {
-  return new Promise((resolve) => {
-    ensureStyles();
-
-    const existing = document.getElementById(MODAL_ROOT_ID);
-    if (existing) existing.remove();
-
-    const root = document.createElement("div");
-    root.id = MODAL_ROOT_ID;
-    root.className = "dsh-ss-overlay";
-    document.body.appendChild(root);
-
-    let tool = "rect";
-    let color = PALETTE[0].value;
-    let strokeWidth = STROKE_SIZES[1].value;
-    let items = [];
-    let draft = null;
-    let drawing = false;
-    let activeTextInput = null;
-
-    const img = new Image();
-    img.src = captureResult.dataUrl;
-
-    // Offscreen full-res base canvas (for mosaic sampling & 1:1 export)
-    const fullBaseCanvas = document.createElement("canvas");
-    const displayBaseCanvas = document.createElement("canvas");
-
-    let displayW = 0;
-    let displayH = 0;
-    let scaleToFull = 1;
-
-    const topbar = document.createElement("div");
-    topbar.className = "dsh-ss-topbar";
-    const infoLeft = document.createElement("span");
-    infoLeft.textContent = `截图预览 · ${captureResult.width} × ${captureResult.height}`;
-    const infoRight = document.createElement("span");
-    infoRight.textContent = "回车插入输入框 · ⌘Z 撤销 · Esc 取消";
-    topbar.append(infoLeft, infoRight);
-
-    const stage = document.createElement("div");
-    stage.className = "dsh-ss-stage";
-
-    const canvasBox = document.createElement("div");
-    canvasBox.className = "dsh-ss-canvas-box";
-
-    const canvas = document.createElement("canvas");
-    canvas.className = "dsh-ss-canvas";
-    canvasBox.appendChild(canvas);
-    stage.appendChild(canvasBox);
-
-    const toolbar = document.createElement("div");
-    toolbar.className = "dsh-ss-toolbar";
-
-    root.append(topbar, stage, toolbar);
-
-    function cleanup(result) {
-      window.removeEventListener("keydown", onKeyDown, true);
-      if (root.parentNode) root.parentNode.removeChild(root);
-      resolve(result);
+      return null;
     }
 
-    function commitActiveText() {
-      if (!activeTextInput) return;
-      const val = activeTextInput.input.value.trim();
-      if (val) {
-        items.push({
-          type: "text",
-          x: activeTextInput.x,
-          y: activeTextInput.y,
-          text: val,
-          color: activeTextInput.color,
-          fontSize: 16 + strokeWidth * 1.6,
+    function findComposerFileInput(composerEl) {
+      if (typeof document === "undefined") return null;
+      const scopes = [];
+      if (composerEl) {
+        const form = composerEl.closest?.("form, [data-composer], section, footer");
+        if (form) scopes.push(form);
+        if (composerEl.parentElement?.parentElement) {
+          scopes.push(composerEl.parentElement.parentElement);
+        }
+      }
+      scopes.push(document);
+
+      for (const root of scopes) {
+        const inputs = Array.from(root.querySelectorAll('input[type="file"]')).filter((inp) => {
+          if (inp.disabled) return false;
+          const accept = String(inp.getAttribute("accept") || "").toLowerCase();
+          return !accept || accept.includes("image") || accept.includes("png") || accept.includes("*");
         });
+        if (inputs.length > 0) return inputs[0];
       }
-      activeTextInput.input.remove();
-      activeTextInput = null;
-      redrawDisplay();
-      syncToolbarState();
+      return null;
     }
 
-    function redrawDisplay() {
-      const ctx = canvas.getContext("2d");
-      if (!ctx || !displayW || !displayH) return;
-      ctx.clearRect(0, 0, displayW, displayH);
-      ctx.drawImage(displayBaseCanvas, 0, 0, displayW, displayH);
-      for (const item of items) {
-        drawAnnotationItem(ctx, displayBaseCanvas, item, 1);
+    function attachImageToComposer(dataUrl, filename = "dsh-screenshot.png") {
+      if (typeof document === "undefined" || typeof DataTransfer === "undefined") {
+        return { ok: false, method: "none" };
       }
-      if (draft) {
-        drawAnnotationItem(ctx, displayBaseCanvas, draft, 1);
+      let file;
+      try {
+        file = dataUrlToFile(dataUrl, filename);
+      } catch {
+        return { ok: false, method: "none" };
       }
-    }
 
-    function exportFullResDataUrl() {
-      commitActiveText();
-      if (items.length === 0) {
-        return captureResult.dataUrl;
-      }
-      const out = document.createElement("canvas");
-      out.width = fullBaseCanvas.width;
-      out.height = fullBaseCanvas.height;
-      const octx = out.getContext("2d");
-      octx.drawImage(fullBaseCanvas, 0, 0);
-      for (const item of items) {
-        drawAnnotationItem(octx, fullBaseCanvas, item, scaleToFull);
-      }
-      return out.toDataURL("image/png");
-    }
+      const target = findComposerTarget();
 
-    function getLocalPoint(evt) {
-      const rect = canvas.getBoundingClientRect();
-      return {
-        x: Math.max(0, Math.min(displayW, evt.clientX - rect.left)),
-        y: Math.max(0, Math.min(displayH, evt.clientY - rect.top)),
-      };
-    }
-
-    canvas.addEventListener("pointerdown", (evt) => {
-      if (evt.button !== 0) return;
-      commitActiveText();
-      const pt = getLocalPoint(evt);
-
-      if (tool === "text") {
-        const input = document.createElement("input");
-        input.type = "text";
-        input.className = "dsh-ss-text-input";
-        input.placeholder = "输入文字，回车确认";
-        input.style.left = `${Math.min(Math.max(4, pt.x), Math.max(4, displayW - 140))}px`;
-        input.style.top = `${Math.min(Math.max(4, pt.y), Math.max(4, displayH - 36))}px`;
-        input.style.color = color === "#111827" ? "#ffffff" : color;
-        input.style.fontSize = `${Math.round(14 + strokeWidth * 1.2)}px`;
-        canvasBox.appendChild(input);
-        activeTextInput = { input, x: pt.x, y: pt.y, color };
-        setTimeout(() => input.focus(), 0);
-        input.addEventListener("keydown", (ke) => {
-          ke.stopPropagation();
-          if (ke.key === "Enter") {
-            ke.preventDefault();
-            commitActiveText();
-          } else if (ke.key === "Escape") {
-            ke.preventDefault();
-            input.value = "";
-            commitActiveText();
+      // Method 1: Synthetic paste event on focused composer
+      if (target) {
+        try {
+          target.focus?.();
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          let evt;
+          if (typeof ClipboardEvent === "function") {
+            evt = new ClipboardEvent("paste", {
+              bubbles: true,
+              cancelable: true,
+              clipboardData: dt,
+            });
+          } else {
+            evt = new Event("paste", { bubbles: true, cancelable: true });
+            Object.defineProperty(evt, "clipboardData", { value: dt, configurable: true });
           }
-        });
-        input.addEventListener("blur", () => {
-          commitActiveText();
-        });
+          const notCancelled = target.dispatchEvent(evt);
+          if (!notCancelled) {
+            return { ok: true, method: "paste" };
+          }
+        } catch {}
+      }
+
+      // Method 2: Composer <input type="file">
+      const fileInput = findComposerFileInput(target);
+      if (fileInput) {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
+          if (desc?.set) {
+            desc.set.call(fileInput, dt.files);
+          } else {
+            fileInput.files = dt.files;
+          }
+          fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+          fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+          target?.focus?.();
+          return { ok: true, method: "file-input" };
+        } catch {}
+      }
+
+      // Method 3: Synthetic drop event onto composer container
+      if (target) {
+        try {
+          const dropZone = target.closest?.("[data-composer], form") || target;
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          const dropEvt = new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer: dt,
+          });
+          dropZone.dispatchEvent(dropEvt);
+          target.focus?.();
+          return { ok: true, method: "drop" };
+        } catch {}
+      }
+
+      return { ok: false, method: "none" };
+    }
+
+    async function postJson(url, payload) {
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify(payload || {}),
+      });
+      let data = null;
+      try {
+        data = await resp.json();
+      } catch {}
+      if (!resp.ok) {
+        const errMsg = data?.error || `请求失败（HTTP ${resp.status}）`;
+        const err = new Error(errMsg);
+        err.status = resp.status;
+        err.data = data;
+        throw err;
+      }
+      return data;
+    }
+
+    async function copyDataUrlToSystemClipboard(dataUrl) {
+      try {
+        const res = await postJson("/plugins/dsh-screenshot/clipboard", { dataUrl });
+        return Boolean(res?.ok);
+      } catch {
+        try {
+          if (navigator.clipboard?.write && typeof ClipboardItem === "function") {
+            const file = dataUrlToFile(dataUrl);
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]);
+            return true;
+          }
+        } catch {}
+        return false;
+      }
+    }
+
+    function drawArrow(ctx, x1, y1, x2, y2, color, lineWidth) {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dist = Math.hypot(dx, dy);
+      if (dist < 4) return;
+      const angle = Math.atan2(dy, dx);
+      const headLen = Math.max(14, lineWidth * 3.8);
+      const headAngle = Math.PI / 6.5;
+
+      const shaftEndX = x2 - Math.cos(angle) * (headLen * 0.68);
+      const shaftEndY = y2 - Math.sin(angle) * (headLen * 0.68);
+
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = lineWidth;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(shaftEndX, shaftEndY);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(x2, y2);
+      ctx.lineTo(x2 - headLen * Math.cos(angle - headAngle), y2 - headLen * Math.sin(angle - headAngle));
+      ctx.lineTo(x2 - headLen * Math.cos(angle + headAngle), y2 - headLen * Math.sin(angle + headAngle));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawMosaicStroke(ctx, baseCanvas, points, blockSize, radius) {
+      if (!baseCanvas || !points || points.length === 0) return;
+      const bw = baseCanvas.width;
+      const bh = baseCanvas.height;
+      const bctx = baseCanvas.getContext("2d", { willReadFrequently: true });
+      if (!bctx) return;
+
+      const visited = new Set();
+      for (const pt of points) {
+        const minBx = Math.max(0, Math.floor((pt.x - radius) / blockSize));
+        const maxBx = Math.min(Math.floor((bw - 1) / blockSize), Math.floor((pt.x + radius) / blockSize));
+        const minBy = Math.max(0, Math.floor((pt.y - radius) / blockSize));
+        const maxBy = Math.min(Math.floor((bh - 1) / blockSize), Math.floor((pt.y + radius) / blockSize));
+
+        for (let bx = minBx; bx <= maxBx; bx += 1) {
+          for (let by = minBy; by <= maxBy; by += 1) {
+            const key = `${bx},${by}`;
+            if (visited.has(key)) continue;
+            visited.add(key);
+
+            const px = bx * blockSize;
+            const py = by * blockSize;
+            const sw = Math.min(blockSize, bw - px);
+            const sh = Math.min(blockSize, bh - py);
+            const sampleX = Math.min(bw - 1, px + Math.floor(sw / 2));
+            const sampleY = Math.min(bh - 1, py + Math.floor(sh / 2));
+            const pixel = bctx.getImageData(sampleX, sampleY, 1, 1).data;
+            ctx.fillStyle = `rgb(${pixel[0]}, ${pixel[1]}, ${pixel[2]})`;
+            ctx.fillRect(px, py, sw, sh);
+          }
+        }
+      }
+    }
+
+    function drawAnnotationItem(ctx, baseCanvas, item, scale = 1) {
+      if (!item) return;
+      const lw = Math.max(1, (item.lineWidth || 4) * scale);
+
+      if (item.type === "rect") {
+        const x = Math.min(item.x1, item.x2) * scale;
+        const y = Math.min(item.y1, item.y2) * scale;
+        const w = Math.abs(item.x2 - item.x1) * scale;
+        const h = Math.abs(item.y2 - item.y1) * scale;
+        ctx.save();
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = lw;
+        ctx.lineJoin = "round";
+        ctx.strokeRect(x, y, w, h);
+        ctx.restore();
         return;
       }
 
-      drawing = true;
-      canvas.setPointerCapture?.(evt.pointerId);
-      if (tool === "rect" || tool === "arrow") {
-        draft = { type: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: strokeWidth };
-      } else if (tool === "pen") {
-        draft = { type: "pen", points: [pt], color, lineWidth: strokeWidth };
-      } else if (tool === "mosaic") {
-        draft = {
-          type: "mosaic",
-          points: [pt],
-          blockSize: strokeWidth <= 3 ? 9 : strokeWidth <= 5 ? 12 : 16,
-          radius: strokeWidth <= 3 ? 12 : strokeWidth <= 5 ? 18 : 26,
-        };
-      }
-      redrawDisplay();
-    });
-
-    canvas.addEventListener("pointermove", (evt) => {
-      if (!drawing || !draft) return;
-      const pt = getLocalPoint(evt);
-      if (draft.type === "rect" || draft.type === "arrow") {
-        draft.x2 = pt.x;
-        draft.y2 = pt.y;
-      } else if (draft.type === "pen" || draft.type === "mosaic") {
-        draft.points.push(pt);
-      }
-      redrawDisplay();
-    });
-
-    const finishStroke = () => {
-      if (!drawing || !draft) return;
-      drawing = false;
-      const keep =
-        draft.type === "rect" || draft.type === "arrow"
-          ? Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) >= 4
-          : (draft.points?.length || 0) >= 2;
-      if (keep) {
-        items.push(draft);
-      }
-      draft = null;
-      redrawDisplay();
-      syncToolbarState();
-    };
-
-    canvas.addEventListener("pointerup", finishStroke);
-    canvas.addEventListener("pointercancel", finishStroke);
-
-    // Build toolbar
-    const toolDefs = [
-      { id: "rect", label: "矩形" },
-      { id: "arrow", label: "箭头" },
-      { id: "pen", label: "画笔" },
-      { id: "mosaic", label: "马赛克" },
-      { id: "text", label: "文字" },
-    ];
-    const toolButtons = new Map();
-    const swatchButtons = new Map();
-    const sizeButtons = new Map();
-    let undoBtn = null;
-    let clearBtn = null;
-
-    function syncToolbarState() {
-      for (const [id, btn] of toolButtons) {
-        btn.classList.toggle("active", tool === id);
-      }
-      for (const [val, btn] of swatchButtons) {
-        btn.classList.toggle("active", color === val);
-      }
-      for (const [val, btn] of sizeButtons) {
-        btn.classList.toggle("active", strokeWidth === val);
-      }
-      if (undoBtn) undoBtn.disabled = items.length === 0;
-      if (clearBtn) clearBtn.disabled = items.length === 0;
-    }
-
-    const gTools = document.createElement("div");
-    gTools.className = "dsh-ss-tool-group";
-    for (const def of toolDefs) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "dsh-ss-tool-btn";
-      btn.textContent = def.label;
-      btn.addEventListener("click", () => {
-        commitActiveText();
-        tool = def.id;
-        syncToolbarState();
-      });
-      toolButtons.set(def.id, btn);
-      gTools.appendChild(btn);
-    }
-
-    const div1 = document.createElement("div");
-    div1.className = "dsh-ss-divider";
-
-    const gColors = document.createElement("div");
-    gColors.className = "dsh-ss-tool-group";
-    for (const sw of PALETTE) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "dsh-ss-swatch";
-      btn.title = sw.label;
-      btn.style.background = sw.value;
-      btn.addEventListener("click", () => {
-        color = sw.value;
-        syncToolbarState();
-      });
-      swatchButtons.set(sw.value, btn);
-      gColors.appendChild(btn);
-    }
-
-    const gSizes = document.createElement("div");
-    gSizes.className = "dsh-ss-tool-group";
-    for (const sz of STROKE_SIZES) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "dsh-ss-size-btn";
-      btn.textContent = sz.label;
-      btn.addEventListener("click", () => {
-        strokeWidth = sz.value;
-        syncToolbarState();
-      });
-      sizeButtons.set(sz.value, btn);
-      gSizes.appendChild(btn);
-    }
-
-    const div2 = document.createElement("div");
-    div2.className = "dsh-ss-divider";
-
-    const gActions = document.createElement("div");
-    gActions.className = "dsh-ss-tool-group";
-
-    undoBtn = document.createElement("button");
-    undoBtn.type = "button";
-    undoBtn.className = "dsh-ss-tool-btn";
-    undoBtn.textContent = "撤销";
-    undoBtn.addEventListener("click", () => {
-      commitActiveText();
-      if (items.length > 0) {
-        items.pop();
-        redrawDisplay();
-        syncToolbarState();
-      }
-    });
-
-    clearBtn = document.createElement("button");
-    clearBtn.type = "button";
-    clearBtn.className = "dsh-ss-tool-btn";
-    clearBtn.textContent = "清空";
-    clearBtn.addEventListener("click", () => {
-      commitActiveText();
-      items = [];
-      redrawDisplay();
-      syncToolbarState();
-    });
-
-    const copyBtn = document.createElement("button");
-    copyBtn.type = "button";
-    copyBtn.className = "dsh-ss-secondary";
-    copyBtn.textContent = "仅复制";
-    copyBtn.addEventListener("click", () => {
-      const finalUrl = exportFullResDataUrl();
-      cleanup({ action: "copy", dataUrl: finalUrl });
-    });
-
-    const cancelBtn = document.createElement("button");
-    cancelBtn.type = "button";
-    cancelBtn.className = "dsh-ss-secondary";
-    cancelBtn.textContent = "取消";
-    cancelBtn.addEventListener("click", () => cleanup({ action: "cancel" }));
-
-    const doneBtn = document.createElement("button");
-    doneBtn.type = "button";
-    doneBtn.className = "dsh-ss-primary";
-    doneBtn.textContent = "完成并插入";
-    doneBtn.addEventListener("click", () => {
-      const finalUrl = exportFullResDataUrl();
-      cleanup({ action: "attach", dataUrl: finalUrl });
-    });
-
-    gActions.append(undoBtn, clearBtn, copyBtn, cancelBtn, doneBtn);
-    toolbar.append(gTools, div1, gColors, gSizes, div2, gActions);
-    syncToolbarState();
-
-    function onKeyDown(evt) {
-      if (activeTextInput) return;
-      if (evt.key === "Escape") {
-        evt.preventDefault();
-        evt.stopPropagation();
-        cleanup({ action: "cancel" });
+      if (item.type === "arrow") {
+        drawArrow(ctx, item.x1 * scale, item.y1 * scale, item.x2 * scale, item.y2 * scale, item.color, lw);
         return;
       }
-      if (evt.key === "Enter" && !evt.shiftKey) {
-        evt.preventDefault();
-        evt.stopPropagation();
-        const finalUrl = exportFullResDataUrl();
-        cleanup({ action: "attach", dataUrl: finalUrl });
+
+      if (item.type === "pen") {
+        if (!item.points || item.points.length < 2) return;
+        ctx.save();
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = lw;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(item.points[0].x * scale, item.points[0].y * scale);
+        for (let i = 1; i < item.points.length; i += 1) {
+          ctx.lineTo(item.points[i].x * scale, item.points[i].y * scale);
+        }
+        ctx.stroke();
+        ctx.restore();
         return;
       }
-      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "z") {
-        evt.preventDefault();
-        evt.stopPropagation();
-        if (items.length > 0) {
-          items.pop();
+
+      if (item.type === "mosaic") {
+        const scaledPoints = (item.points || []).map((p) => ({ x: p.x * scale, y: p.y * scale }));
+        const blockSize = Math.max(8, Math.round((item.blockSize || 12) * scale));
+        const radius = Math.max(10, Math.round((item.radius || 16) * scale));
+        drawMosaicStroke(ctx, baseCanvas, scaledPoints, blockSize, radius);
+        return;
+      }
+
+      if (item.type === "text" && item.text) {
+        const fontSize = Math.max(14, Math.round((item.fontSize || 20) * scale));
+        ctx.save();
+        ctx.font = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.textBaseline = "top";
+        ctx.lineWidth = Math.max(2, Math.round(fontSize * 0.14));
+        ctx.strokeStyle = item.color === "#111827" ? "rgba(255,255,255,0.9)" : "rgba(0,0,0,0.72)";
+        ctx.fillStyle = item.color;
+        const x = item.x * scale;
+        const y = item.y * scale;
+        ctx.strokeText(item.text, x, y);
+        ctx.fillText(item.text, x, y);
+        ctx.restore();
+      }
+    }
+
+    function openAnnotationModal(captureResult) {
+      return new Promise((resolve) => {
+        ensureStyles();
+
+        const existing = document.getElementById(MODAL_ROOT_ID);
+        if (existing) existing.remove();
+
+        const root = document.createElement("div");
+        root.id = MODAL_ROOT_ID;
+        root.className = "dsh-ss-overlay";
+        document.body.appendChild(root);
+
+        let tool = "rect";
+        let color = PALETTE[0].value;
+        let strokeWidth = STROKE_SIZES[1].value;
+        let items = [];
+        let draft = null;
+        let drawing = false;
+        let activeTextInput = null;
+
+        const img = new Image();
+        img.src = captureResult.dataUrl;
+
+        const fullBaseCanvas = document.createElement("canvas");
+        const displayBaseCanvas = document.createElement("canvas");
+
+        let displayW = 0;
+        let displayH = 0;
+        let scaleToFull = 1;
+
+        const topbar = document.createElement("div");
+        topbar.className = "dsh-ss-topbar";
+        const infoLeft = document.createElement("span");
+        infoLeft.textContent = `截图预览 · ${captureResult.width} × ${captureResult.height}`;
+        const infoRight = document.createElement("span");
+        infoRight.textContent = "回车插入输入框 · ⌘Z 撤销 · Esc 取消";
+        topbar.append(infoLeft, infoRight);
+
+        const stage = document.createElement("div");
+        stage.className = "dsh-ss-stage";
+
+        const canvasBox = document.createElement("div");
+        canvasBox.className = "dsh-ss-canvas-box";
+
+        const canvas = document.createElement("canvas");
+        canvas.className = "dsh-ss-canvas";
+        canvasBox.appendChild(canvas);
+        stage.appendChild(canvasBox);
+
+        const toolbar = document.createElement("div");
+        toolbar.className = "dsh-ss-toolbar";
+
+        root.append(topbar, stage, toolbar);
+
+        function cleanup(result) {
+          window.removeEventListener("keydown", onKeyDown, true);
+          if (root.parentNode) root.parentNode.removeChild(root);
+          resolve(result);
+        }
+
+        function commitActiveText() {
+          if (!activeTextInput) return;
+          const val = activeTextInput.input.value.trim();
+          if (val) {
+            items.push({
+              type: "text",
+              x: activeTextInput.x,
+              y: activeTextInput.y,
+              text: val,
+              color: activeTextInput.color,
+              fontSize: 16 + strokeWidth * 1.6,
+            });
+          }
+          activeTextInput.input.remove();
+          activeTextInput = null;
           redrawDisplay();
           syncToolbarState();
         }
-      }
-    }
-    window.addEventListener("keydown", onKeyDown, true);
 
-    img.onload = () => {
-      fullBaseCanvas.width = img.naturalWidth || captureResult.width;
-      fullBaseCanvas.height = img.naturalHeight || captureResult.height;
-      fullBaseCanvas.getContext("2d").drawImage(img, 0, 0);
-
-      const maxW = Math.max(320, window.innerWidth - 88);
-      const maxH = Math.max(220, window.innerHeight - 170);
-      const ratio = Math.min(1, maxW / fullBaseCanvas.width, maxH / fullBaseCanvas.height);
-
-      displayW = Math.max(1, Math.round(fullBaseCanvas.width * ratio));
-      displayH = Math.max(1, Math.round(fullBaseCanvas.height * ratio));
-      scaleToFull = fullBaseCanvas.width / displayW;
-
-      displayBaseCanvas.width = displayW;
-      displayBaseCanvas.height = displayH;
-      displayBaseCanvas.getContext("2d").drawImage(img, 0, 0, displayW, displayH);
-
-      canvas.width = displayW;
-      canvas.height = displayH;
-      canvas.style.width = `${displayW}px`;
-      canvas.style.height = `${displayH}px`;
-      redrawDisplay();
-    };
-
-    img.onerror = () => {
-      cleanup({ action: "cancel" });
-      showToast("截图加载失败，请重试", true);
-    };
-  });
-}
-
-/* ==================== 核心截图流程 ==================== */
-
-let captureBusy = false;
-const busyListeners = new Set();
-
-function setCaptureBusy(val) {
-  captureBusy = val;
-  for (const fn of busyListeners) {
-    try {
-      fn(captureBusy);
-    } catch {}
-  }
-}
-
-async function runScreenshotFlow(overrides = {}) {
-  if (captureBusy) return;
-  const prefs = { ...currentPrefs, ...overrides };
-  setCaptureBusy(true);
-  try {
-    const res = await postJson("/plugins/dsh-screenshot/capture", {
-      hideWindow: Boolean(prefs.hideWindowByDefault),
-      copyToClipboard: !prefs.autoAnnotate && Boolean(prefs.copyToClipboard),
-      playSound: Boolean(prefs.playSound),
-    });
-
-    if (!res || res.cancelled) {
-      return;
-    }
-    if (!res.ok || !res.dataUrl) {
-      showToast(res?.error || "截图失败，请重试", true);
-      return;
-    }
-
-    let finalDataUrl = res.dataUrl;
-    if (prefs.autoAnnotate) {
-      const modalRes = await openAnnotationModal(res, prefs);
-      if (!modalRes || modalRes.action === "cancel") {
-        return;
-      }
-      finalDataUrl = modalRes.dataUrl || res.dataUrl;
-      if (modalRes.action === "copy") {
-        const copied = await copyDataUrlToSystemClipboard(finalDataUrl);
-        showToast(copied ? "已将标注截图复制到系统剪贴板" : "复制剪贴板失败，请重试", !copied);
-        return;
-      }
-      if (prefs.copyToClipboard) {
-        void copyDataUrlToSystemClipboard(finalDataUrl);
-      }
-    }
-
-    const attached = attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png");
-    if (attached.ok) {
-      showToast("截图已插入输入框，按回车即可发送");
-    } else {
-      const copied = prefs.copyToClipboard ? true : await copyDataUrlToSystemClipboard(finalDataUrl);
-      showToast(
-        copied
-          ? "未找到输入框附件入口，已复制到剪贴板，请按 ⌘V 粘贴"
-          : "插入输入框失败，请重试",
-        !copied,
-      );
-    }
-  } catch (err) {
-    showToast(err?.message || "截图调用失败，请检查权限或重试", true);
-  } finally {
-    setCaptureBusy(false);
-  }
-}
-
-/* ==================== 输入框按钮组件 ==================== */
-
-function createComposerScreenshotButton(React) {
-  const h = React.createElement;
-
-  function ScissorsIcon() {
-    return h(
-      "svg",
-      {
-        width: 14,
-        height: 14,
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 2,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        "aria-hidden": "true",
-      },
-      h("circle", { cx: 6, cy: 6, r: 3 }),
-      h("circle", { cx: 6, cy: 18, r: 3 }),
-      h("line", { x1: 20, y1: 4, x2: 8.12, y2: 15.88 }),
-      h("line", { x1: 14.47, y1: 14.48, x2: 20, y2: 20 }),
-      h("line", { x1: 8.12, y1: 8.12, x2: 12, y2: 12 }),
-    );
-  }
-
-  function CaretIcon() {
-    return h(
-      "svg",
-      {
-        width: 10,
-        height: 10,
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 2.2,
-        strokeLinecap: "round",
-        strokeLinejoin: "round",
-        "aria-hidden": "true",
-      },
-      h("polyline", { points: "6 9 12 15 18 9" }),
-    );
-  }
-
-  return function DshScreenshotComposerControl() {
-    const [prefs, setPrefs] = React.useState(() => currentPrefs);
-    const [busy, setBusy] = React.useState(() => captureBusy);
-    const [open, setOpen] = React.useState(false);
-    const wrapRef = React.useRef(null);
-
-    React.useEffect(() => {
-      ensureStyles();
-      const unsubP = subscribePrefs(setPrefs);
-      busyListeners.add(setBusy);
-      return () => {
-        unsubP();
-        busyListeners.delete(setBusy);
-      };
-    }, []);
-
-    React.useEffect(() => {
-      if (!open) return undefined;
-      const onDocClick = (evt) => {
-        if (wrapRef.current && !wrapRef.current.contains(evt.target)) {
-          setOpen(false);
+        function redrawDisplay() {
+          const ctx = canvas.getContext("2d");
+          if (!ctx || !displayW || !displayH) return;
+          ctx.clearRect(0, 0, displayW, displayH);
+          ctx.drawImage(displayBaseCanvas, 0, 0, displayW, displayH);
+          for (const item of items) {
+            drawAnnotationItem(ctx, displayBaseCanvas, item, 1);
+          }
+          if (draft) {
+            drawAnnotationItem(ctx, displayBaseCanvas, draft, 1);
+          }
         }
-      };
-      document.addEventListener("mousedown", onDocClick, true);
-      return () => document.removeEventListener("mousedown", onDocClick, true);
-    }, [open]);
 
-    const tooltip = prefs.shortcutEnabled
-      ? "微信式一键截图（Option + A）"
-      : "微信式一键截图";
+        function exportFullResDataUrl() {
+          commitActiveText();
+          if (items.length === 0) {
+            return captureResult.dataUrl;
+          }
+          const out = document.createElement("canvas");
+          out.width = fullBaseCanvas.width;
+          out.height = fullBaseCanvas.height;
+          const octx = out.getContext("2d");
+          octx.drawImage(fullBaseCanvas, 0, 0);
+          for (const item of items) {
+            drawAnnotationItem(octx, fullBaseCanvas, item, scaleToFull);
+          }
+          return out.toDataURL("image/png");
+        }
 
-    return h(
-      "div",
-      { className: "dsh-ss-wrap", ref: wrapRef },
-      h(
-        "button",
-        {
-          type: "button",
-          className: `dsh-ss-btn${busy ? " dsh-ss-pulse" : ""}`,
-          title: tooltip,
-          disabled: busy,
-          onClick: () => {
-            setOpen(false);
-            void runScreenshotFlow();
-          },
-        },
-        h(ScissorsIcon, null),
-      ),
-      h(
-        "button",
-        {
-          type: "button",
-          className: "dsh-ss-caret",
-          title: "截图选项",
-          "aria-expanded": open ? "true" : "false",
-          onClick: () => setOpen((v) => !v),
-        },
-        h(CaretIcon, null),
-      ),
-      open
-        ? h(
-            "div",
-            { className: "dsh-ss-menu", role: "menu" },
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => {
-                  setOpen(false);
-                  void runScreenshotFlow({ hideWindowByDefault: false });
-                },
-              },
-              h("span", null, "直接框选截图"),
-              prefs.shortcutEnabled ? h("span", { className: "dsh-ss-kbd" }, "⌥A") : null,
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => {
-                  setOpen(false);
-                  void runScreenshotFlow({ hideWindowByDefault: true });
-                },
-              },
-              h("span", null, "隐藏 DSH 窗口后截图"),
-            ),
-            h("div", { className: "dsh-ss-menu-sep" }),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => updatePrefs({ autoAnnotate: !prefs.autoAnnotate }),
-              },
-              h("span", null, "截完弹出标注浮层"),
-              h("span", { className: `dsh-ss-check${prefs.autoAnnotate ? " on" : ""}` }, prefs.autoAnnotate ? "✓" : ""),
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => updatePrefs({ hideWindowByDefault: !prefs.hideWindowByDefault }),
-              },
-              h("span", null, "默认隐藏 DSH 窗口"),
-              h(
-                "span",
-                { className: `dsh-ss-check${prefs.hideWindowByDefault ? " on" : ""}` },
-                prefs.hideWindowByDefault ? "✓" : "",
-              ),
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => updatePrefs({ copyToClipboard: !prefs.copyToClipboard }),
-              },
-              h("span", null, "同时复制到剪贴板"),
-              h(
-                "span",
-                { className: `dsh-ss-check${prefs.copyToClipboard ? " on" : ""}` },
-                prefs.copyToClipboard ? "✓" : "",
-              ),
-            ),
-            h(
-              "button",
-              {
-                type: "button",
-                className: "dsh-ss-menu-item",
-                onClick: () => updatePrefs({ shortcutEnabled: !prefs.shortcutEnabled }),
-              },
-              h("span", null, "快捷键 ⌥A 快速截图"),
-              h(
-                "span",
-                { className: `dsh-ss-check${prefs.shortcutEnabled ? " on" : ""}` },
-                prefs.shortcutEnabled ? "✓" : "",
-              ),
-            ),
-          )
-        : null,
-    );
-  };
-}
+        function getLocalPoint(evt) {
+          const rect = canvas.getBoundingClientRect();
+          return {
+            x: Math.max(0, Math.min(displayW, evt.clientX - rect.left)),
+            y: Math.max(0, Math.min(displayH, evt.clientY - rect.top)),
+          };
+        }
 
-export const name = "dsh-screenshot-client";
-export const inject = ["slots"];
+        canvas.addEventListener("pointerdown", (evt) => {
+          if (evt.button !== 0) return;
+          commitActiveText();
+          const pt = getLocalPoint(evt);
 
-export function apply(ctx) {
-  const disposers = [];
-  ensureStyles();
+          if (tool === "text") {
+            const input = document.createElement("input");
+            input.type = "text";
+            input.className = "dsh-ss-text-input";
+            input.placeholder = "输入文字，回车确认";
+            input.style.left = `${Math.min(Math.max(4, pt.x), Math.max(4, displayW - 140))}px`;
+            input.style.top = `${Math.min(Math.max(4, pt.y), Math.max(4, displayH - 36))}px`;
+            input.style.color = color === "#111827" ? "#ffffff" : color;
+            input.style.fontSize = `${Math.round(14 + strokeWidth * 1.2)}px`;
+            canvasBox.appendChild(input);
+            activeTextInput = { input, x: pt.x, y: pt.y, color };
+            setTimeout(() => input.focus(), 0);
+            input.addEventListener("keydown", (ke) => {
+              ke.stopPropagation();
+              if (ke.key === "Enter") {
+                ke.preventDefault();
+                commitActiveText();
+              } else if (ke.key === "Escape") {
+                ke.preventDefault();
+                input.value = "";
+                commitActiveText();
+              }
+            });
+            input.addEventListener("blur", () => {
+              commitActiveText();
+            });
+            return;
+          }
 
-  const React = getReact();
-  if (React && ctx?.slots && typeof ctx.slots.inject === "function" && typeof ctx.slots.register === "function") {
-    try {
-      const ScreenshotBtn = createComposerScreenshotButton(React);
-      const offSlot = ctx.slots.inject("conversation.input.right", () =>
-        ctx.slots.register(
-          {
-            name: "conversation.input.right",
-            id: "dsh-screenshot-composer-btn",
-            order: 34,
-          },
-          ScreenshotBtn,
-        ),
-      );
-      if (typeof offSlot === "function") disposers.push(offSlot);
-      else if (offSlot?.dispose) disposers.push(() => offSlot.dispose());
-    } catch (err) {
-      console.warn("[dsh-screenshot] 挂载输入框截图按钮失败:", err);
+          drawing = true;
+          canvas.setPointerCapture?.(evt.pointerId);
+          if (tool === "rect" || tool === "arrow") {
+            draft = { type: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: strokeWidth };
+          } else if (tool === "pen") {
+            draft = { type: "pen", points: [pt], color, lineWidth: strokeWidth };
+          } else if (tool === "mosaic") {
+            draft = {
+              type: "mosaic",
+              points: [pt],
+              blockSize: strokeWidth <= 3 ? 9 : strokeWidth <= 5 ? 12 : 16,
+              radius: strokeWidth <= 3 ? 12 : strokeWidth <= 5 ? 18 : 26,
+            };
+          }
+          redrawDisplay();
+        });
+
+        canvas.addEventListener("pointermove", (evt) => {
+          if (!drawing || !draft) return;
+          const pt = getLocalPoint(evt);
+          if (draft.type === "rect" || draft.type === "arrow") {
+            draft.x2 = pt.x;
+            draft.y2 = pt.y;
+          } else if (draft.type === "pen" || draft.type === "mosaic") {
+            draft.points.push(pt);
+          }
+          redrawDisplay();
+        });
+
+        const finishStroke = () => {
+          if (!drawing || !draft) return;
+          drawing = false;
+          const keep =
+            draft.type === "rect" || draft.type === "arrow"
+              ? Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) >= 4
+              : (draft.points?.length || 0) >= 2;
+          if (keep) {
+            items.push(draft);
+          }
+          draft = null;
+          redrawDisplay();
+          syncToolbarState();
+        };
+
+        canvas.addEventListener("pointerup", finishStroke);
+        canvas.addEventListener("pointercancel", finishStroke);
+
+        const toolDefs = [
+          { id: "rect", label: "矩形" },
+          { id: "arrow", label: "箭头" },
+          { id: "pen", label: "画笔" },
+          { id: "mosaic", label: "马赛克" },
+          { id: "text", label: "文字" },
+        ];
+        const toolButtons = new Map();
+        const swatchButtons = new Map();
+        const sizeButtons = new Map();
+        let undoBtn = null;
+        let clearBtn = null;
+
+        function syncToolbarState() {
+          for (const [id, btn] of toolButtons) {
+            btn.classList.toggle("active", tool === id);
+          }
+          for (const [val, btn] of swatchButtons) {
+            btn.classList.toggle("active", color === val);
+          }
+          for (const [val, btn] of sizeButtons) {
+            btn.classList.toggle("active", strokeWidth === val);
+          }
+          if (undoBtn) undoBtn.disabled = items.length === 0;
+          if (clearBtn) clearBtn.disabled = items.length === 0;
+        }
+
+        const gTools = document.createElement("div");
+        gTools.className = "dsh-ss-tool-group";
+        for (const def of toolDefs) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dsh-ss-tool-btn";
+          btn.textContent = def.label;
+          btn.addEventListener("click", () => {
+            commitActiveText();
+            tool = def.id;
+            syncToolbarState();
+          });
+          toolButtons.set(def.id, btn);
+          gTools.appendChild(btn);
+        }
+
+        const div1 = document.createElement("div");
+        div1.className = "dsh-ss-divider";
+
+        const gColors = document.createElement("div");
+        gColors.className = "dsh-ss-tool-group";
+        for (const sw of PALETTE) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dsh-ss-swatch";
+          btn.title = sw.label;
+          btn.style.background = sw.value;
+          btn.addEventListener("click", () => {
+            color = sw.value;
+            syncToolbarState();
+          });
+          swatchButtons.set(sw.value, btn);
+          gColors.appendChild(btn);
+        }
+
+        const gSizes = document.createElement("div");
+        gSizes.className = "dsh-ss-tool-group";
+        for (const sz of STROKE_SIZES) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dsh-ss-size-btn";
+          btn.textContent = sz.label;
+          btn.addEventListener("click", () => {
+            strokeWidth = sz.value;
+            syncToolbarState();
+          });
+          sizeButtons.set(sz.value, btn);
+          gSizes.appendChild(btn);
+        }
+
+        const div2 = document.createElement("div");
+        div2.className = "dsh-ss-divider";
+
+        const gActions = document.createElement("div");
+        gActions.className = "dsh-ss-tool-group";
+
+        undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "dsh-ss-tool-btn";
+        undoBtn.textContent = "撤销";
+        undoBtn.addEventListener("click", () => {
+          commitActiveText();
+          if (items.length > 0) {
+            items.pop();
+            redrawDisplay();
+            syncToolbarState();
+          }
+        });
+
+        clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "dsh-ss-tool-btn";
+        clearBtn.textContent = "清空";
+        clearBtn.addEventListener("click", () => {
+          commitActiveText();
+          items = [];
+          redrawDisplay();
+          syncToolbarState();
+        });
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "dsh-ss-secondary";
+        copyBtn.textContent = "仅复制";
+        copyBtn.addEventListener("click", () => {
+          const finalUrl = exportFullResDataUrl();
+          cleanup({ action: "copy", dataUrl: finalUrl });
+        });
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "dsh-ss-secondary";
+        cancelBtn.textContent = "取消";
+        cancelBtn.addEventListener("click", () => cleanup({ action: "cancel" }));
+
+        const doneBtn = document.createElement("button");
+        doneBtn.type = "button";
+        doneBtn.className = "dsh-ss-primary";
+        doneBtn.textContent = "完成并插入";
+        doneBtn.addEventListener("click", () => {
+          const finalUrl = exportFullResDataUrl();
+          cleanup({ action: "attach", dataUrl: finalUrl });
+        });
+
+        gActions.append(undoBtn, clearBtn, copyBtn, cancelBtn, doneBtn);
+        toolbar.append(gTools, div1, gColors, gSizes, div2, gActions);
+        syncToolbarState();
+
+        function onKeyDown(evt) {
+          if (activeTextInput) return;
+          if (evt.key === "Escape") {
+            evt.preventDefault();
+            evt.stopPropagation();
+            cleanup({ action: "cancel" });
+            return;
+          }
+          if (evt.key === "Enter" && !evt.shiftKey) {
+            evt.preventDefault();
+            evt.stopPropagation();
+            const finalUrl = exportFullResDataUrl();
+            cleanup({ action: "attach", dataUrl: finalUrl });
+            return;
+          }
+          if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "z") {
+            evt.preventDefault();
+            evt.stopPropagation();
+            if (items.length > 0) {
+              items.pop();
+              redrawDisplay();
+              syncToolbarState();
+            }
+          }
+        }
+        window.addEventListener("keydown", onKeyDown, true);
+
+        img.onload = () => {
+          fullBaseCanvas.width = img.naturalWidth || captureResult.width;
+          fullBaseCanvas.height = img.naturalHeight || captureResult.height;
+          fullBaseCanvas.getContext("2d").drawImage(img, 0, 0);
+
+          const maxW = Math.max(320, window.innerWidth - 88);
+          const maxH = Math.max(220, window.innerHeight - 170);
+          const ratio = Math.min(1, maxW / fullBaseCanvas.width, maxH / fullBaseCanvas.height);
+
+          displayW = Math.max(1, Math.round(fullBaseCanvas.width * ratio));
+          displayH = Math.max(1, Math.round(fullBaseCanvas.height * ratio));
+          scaleToFull = fullBaseCanvas.width / displayW;
+
+          displayBaseCanvas.width = displayW;
+          displayBaseCanvas.height = displayH;
+          displayBaseCanvas.getContext("2d").drawImage(img, 0, 0, displayW, displayH);
+
+          canvas.width = displayW;
+          canvas.height = displayH;
+          canvas.style.width = `${displayW}px`;
+          canvas.style.height = `${displayH}px`;
+          redrawDisplay();
+        };
+
+        img.onerror = () => {
+          cleanup({ action: "cancel" });
+          showToast("截图加载失败，请重试", true);
+        };
+      });
     }
-  }
 
-  // Global Option+A (Alt+A) shortcut inside DSH window
-  const onGlobalKeyDown = (evt) => {
-    if (!currentPrefs.shortcutEnabled) return;
-    if (document.getElementById(MODAL_ROOT_ID)) return;
-    if (evt.altKey && !evt.metaKey && !evt.ctrlKey && !evt.shiftKey && evt.code === "KeyA") {
-      evt.preventDefault();
-      evt.stopPropagation();
-      void runScreenshotFlow();
+    let captureBusy = false;
+    const busyListeners = new Set();
+
+    function setCaptureBusy(val) {
+      captureBusy = val;
+      for (const fn of busyListeners) {
+        try {
+          fn(captureBusy);
+        } catch {}
+      }
     }
-  };
-  if (typeof window !== "undefined") {
-    window.addEventListener("keydown", onGlobalKeyDown, true);
-    disposers.push(() => window.removeEventListener("keydown", onGlobalKeyDown, true));
-  }
 
-  // Expose debug hook for quick diagnostics
-  globalThis.__DSH_SCREENSHOT__ = {
-    capture: (opts) => runScreenshotFlow(opts),
-    getPrefs: () => ({ ...currentPrefs }),
-    setPrefs: (patch) => updatePrefs(patch),
-  };
-  disposers.push(() => {
-    delete globalThis.__DSH_SCREENSHOT__;
-  });
-
-  const disposeAll = () => {
-    for (const fn of disposers) {
+    async function runScreenshotFlow(overrides = {}) {
+      if (captureBusy) return;
+      const prefs = { ...currentPrefs, ...overrides };
+      setCaptureBusy(true);
       try {
-        fn();
-      } catch {}
+        const res = await postJson("/plugins/dsh-screenshot/capture", {
+          hideWindow: Boolean(prefs.hideWindowByDefault),
+          copyToClipboard: !prefs.autoAnnotate && Boolean(prefs.copyToClipboard),
+          playSound: Boolean(prefs.playSound),
+        });
+
+        if (!res || res.cancelled) {
+          return;
+        }
+        if (!res.ok || !res.dataUrl) {
+          showToast(res?.error || "截图失败，请重试", true);
+          return;
+        }
+
+        let finalDataUrl = res.dataUrl;
+        if (prefs.autoAnnotate) {
+          const modalRes = await openAnnotationModal(res);
+          if (!modalRes || modalRes.action === "cancel") {
+            return;
+          }
+          finalDataUrl = modalRes.dataUrl || res.dataUrl;
+          if (modalRes.action === "copy") {
+            const copied = await copyDataUrlToSystemClipboard(finalDataUrl);
+            showToast(copied ? "已将标注截图复制到系统剪贴板" : "复制剪贴板失败，请重试", !copied);
+            return;
+          }
+          if (prefs.copyToClipboard) {
+            void copyDataUrlToSystemClipboard(finalDataUrl);
+          }
+        }
+
+        const attached = attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png");
+        if (attached.ok) {
+          showToast("截图已插入输入框，按回车即可发送");
+        } else {
+          const copied = prefs.copyToClipboard ? true : await copyDataUrlToSystemClipboard(finalDataUrl);
+          showToast(
+            copied
+              ? "未找到输入框附件入口，已复制到剪贴板，请按 ⌘V 粘贴"
+              : "插入输入框失败，请重试",
+            !copied,
+          );
+        }
+      } catch (err) {
+        showToast(err?.message || "截图调用失败，请检查权限或重试", true);
+      } finally {
+        setCaptureBusy(false);
+      }
     }
-  };
-  if (typeof ctx?.effect === "function") {
-    ctx.effect(() => disposeAll);
-  }
-  return disposeAll;
-}
+
+    function createComposerScreenshotButton(React) {
+      const h = React.createElement;
+
+      function ScissorsIcon() {
+        return h(
+          "svg",
+          {
+            width: 14,
+            height: 14,
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 2,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            "aria-hidden": "true",
+          },
+          h("circle", { cx: 6, cy: 6, r: 3 }),
+          h("circle", { cx: 6, cy: 18, r: 3 }),
+          h("line", { x1: 20, y1: 4, x2: 8.12, y2: 15.88 }),
+          h("line", { x1: 14.47, y1: 14.48, x2: 20, y2: 20 }),
+          h("line", { x1: 8.12, y1: 8.12, x2: 12, y2: 12 }),
+        );
+      }
+
+      function CaretIcon() {
+        return h(
+          "svg",
+          {
+            width: 10,
+            height: 10,
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 2.2,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+            "aria-hidden": "true",
+          },
+          h("polyline", { points: "6 9 12 15 18 9" }),
+        );
+      }
+
+      return function DshScreenshotComposerControl() {
+        const [prefs, setPrefs] = React.useState(() => currentPrefs);
+        const [busy, setBusy] = React.useState(() => captureBusy);
+        const [open, setOpen] = React.useState(false);
+        const wrapRef = React.useRef(null);
+
+        React.useEffect(() => {
+          ensureStyles();
+          const unsubP = subscribePrefs(setPrefs);
+          busyListeners.add(setBusy);
+          return () => {
+            unsubP();
+            busyListeners.delete(setBusy);
+          };
+        }, []);
+
+        React.useEffect(() => {
+          if (!open) return undefined;
+          const onDocClick = (evt) => {
+            if (wrapRef.current && !wrapRef.current.contains(evt.target)) {
+              setOpen(false);
+            }
+          };
+          document.addEventListener("mousedown", onDocClick, true);
+          return () => document.removeEventListener("mousedown", onDocClick, true);
+        }, [open]);
+
+        const tooltip = prefs.shortcutEnabled
+          ? "微信式一键截图（Option + A）"
+          : "微信式一键截图";
+
+        return h(
+          "div",
+          { className: "dsh-ss-wrap", ref: wrapRef },
+          h(
+            "button",
+            {
+              type: "button",
+              className: `dsh-ss-btn${busy ? " dsh-ss-pulse" : ""}`,
+              title: tooltip,
+              disabled: busy,
+              onClick: () => {
+                setOpen(false);
+                void runScreenshotFlow();
+              },
+            },
+            h(ScissorsIcon, null),
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "dsh-ss-caret",
+              title: "截图选项",
+              "aria-expanded": open ? "true" : "false",
+              onClick: () => setOpen((v) => !v),
+            },
+            h(CaretIcon, null),
+          ),
+          open
+            ? h(
+                "div",
+                { className: "dsh-ss-menu", role: "menu" },
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => {
+                      setOpen(false);
+                      void runScreenshotFlow({ hideWindowByDefault: false });
+                    },
+                  },
+                  h("span", null, "直接框选截图"),
+                  prefs.shortcutEnabled ? h("span", { className: "dsh-ss-kbd" }, "⌥A") : null,
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => {
+                      setOpen(false);
+                      void runScreenshotFlow({ hideWindowByDefault: true });
+                    },
+                  },
+                  h("span", null, "隐藏 DSH 窗口后截图"),
+                ),
+                h("div", { className: "dsh-ss-menu-sep" }),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => updatePrefs({ autoAnnotate: !prefs.autoAnnotate }),
+                  },
+                  h("span", null, "截完弹出标注浮层"),
+                  h(
+                    "span",
+                    { className: `dsh-ss-check${prefs.autoAnnotate ? " on" : ""}` },
+                    prefs.autoAnnotate ? "✓" : "",
+                  ),
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => updatePrefs({ hideWindowByDefault: !prefs.hideWindowByDefault }),
+                  },
+                  h("span", null, "默认隐藏 DSH 窗口"),
+                  h(
+                    "span",
+                    { className: `dsh-ss-check${prefs.hideWindowByDefault ? " on" : ""}` },
+                    prefs.hideWindowByDefault ? "✓" : "",
+                  ),
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => updatePrefs({ copyToClipboard: !prefs.copyToClipboard }),
+                  },
+                  h("span", null, "同时复制到剪贴板"),
+                  h(
+                    "span",
+                    { className: `dsh-ss-check${prefs.copyToClipboard ? " on" : ""}` },
+                    prefs.copyToClipboard ? "✓" : "",
+                  ),
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => updatePrefs({ shortcutEnabled: !prefs.shortcutEnabled }),
+                  },
+                  h("span", null, "快捷键 ⌥A 快速截图"),
+                  h(
+                    "span",
+                    { className: `dsh-ss-check${prefs.shortcutEnabled ? " on" : ""}` },
+                    prefs.shortcutEnabled ? "✓" : "",
+                  ),
+                ),
+              )
+            : null,
+        );
+      };
+    }
+
+    function apply(ctx) {
+      const install = () => {
+        const disposers = [];
+        ensureStyles();
+
+        const React = getReact();
+        if (
+          React &&
+          ctx?.slots &&
+          typeof ctx.slots.inject === "function" &&
+          typeof ctx.slots.register === "function"
+        ) {
+          try {
+            const ScreenshotBtn = createComposerScreenshotButton(React);
+            const offSlot = ctx.slots.inject("conversation.input.right", () =>
+              ctx.slots.register(
+                {
+                  name: "conversation.input.right",
+                  id: "dsh-screenshot-composer-btn",
+                  order: 34,
+                },
+                ScreenshotBtn,
+              ),
+            );
+            if (typeof offSlot === "function") disposers.push(offSlot);
+            else if (offSlot?.dispose) disposers.push(() => offSlot.dispose());
+          } catch (err) {
+            console.warn("[dsh-screenshot] 挂载输入框截图按钮失败:", err);
+          }
+        }
+
+        const onGlobalKeyDown = (evt) => {
+          if (!currentPrefs.shortcutEnabled) return;
+          if (typeof document !== "undefined" && document.getElementById(MODAL_ROOT_ID)) return;
+          if (evt.altKey && !evt.metaKey && !evt.ctrlKey && !evt.shiftKey && evt.code === "KeyA") {
+            evt.preventDefault();
+            evt.stopPropagation();
+            void runScreenshotFlow();
+          }
+        };
+        if (typeof window !== "undefined") {
+          window.addEventListener("keydown", onGlobalKeyDown, true);
+          disposers.push(() => window.removeEventListener("keydown", onGlobalKeyDown, true));
+        }
+
+        globalThis.__DSH_SCREENSHOT__ = {
+          capture: (opts) => runScreenshotFlow(opts),
+          getPrefs: () => ({ ...currentPrefs }),
+          setPrefs: (patch) => updatePrefs(patch),
+        };
+        disposers.push(() => {
+          delete globalThis.__DSH_SCREENSHOT__;
+        });
+
+        return () => {
+          for (const fn of disposers) {
+            try {
+              fn();
+            } catch {}
+          }
+        };
+      };
+
+      if (ctx && typeof ctx.effect === "function") {
+        ctx.effect(install);
+      } else {
+        return install();
+      }
+    }
+
+    exports.name = name;
+    exports.inject = inject;
+    exports.apply = apply;
+    exports.attachImageToComposer = attachImageToComposer;
+    return module.exports;
+  },
+});

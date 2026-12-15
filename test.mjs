@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EventEmitter } from "node:events";
+import vm from "node:vm";
 
 import {
   DEFAULT_CONFIG,
@@ -15,7 +15,6 @@ import {
   captureInteractiveScreenshot,
   mountScreenshotRoutes,
 } from "./index.js";
-import * as clientMod from "./client.js";
 
 // Minimal valid 1x1 PNG buffer
 const TINY_PNG_BASE64 =
@@ -214,8 +213,53 @@ test("mountScreenshotRoutes enforces connection guard and serves health endpoint
   assert.equal(registered.size, 0);
 });
 
-test("client module exports apply and attachImageToComposer", () => {
-  assert.equal(clientMod.name, "dsh-screenshot-client");
-  assert.equal(typeof clientMod.apply, "function");
-  assert.equal(typeof clientMod.attachImageToComposer, "function");
+test("client module loads via window.__ModuleLoader__ and registers conversation.input.right slot", () => {
+  const code = readFileSync(new URL("./client.js", import.meta.url), "utf8");
+  let loadedDef = null;
+  const fakeWindow = {
+    __ModuleLoader__: {
+      load(def) {
+        loadedDef = def;
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  vm.runInNewContext(code, { window: fakeWindow, globalThis: fakeWindow, console });
+  assert.ok(loadedDef, "should call window.__ModuleLoader__.load");
+  assert.equal(loadedDef.id, "dsh-screenshot");
+
+  const fakeReact = {
+    createElement: () => null,
+    useState: (v) => [typeof v === "function" ? v() : v, () => {}],
+    useRef: (v) => ({ current: v }),
+    useEffect: () => {},
+  };
+  const mod = loadedDef.factory((id) => (id === "react" ? fakeReact : null));
+  assert.equal(mod.name, "dsh-screenshot");
+  assert.deepEqual(Array.from(mod.inject), ["slots"]);
+  assert.equal(typeof mod.apply, "function");
+  assert.equal(typeof mod.attachImageToComposer, "function");
+
+  const registeredSlots = [];
+  const fakeCtx = {
+    slots: {
+      inject(slotName, fn) {
+        return fn();
+      },
+      register(meta, comp) {
+        registeredSlots.push({ meta, comp });
+        return () => {};
+      },
+    },
+    effect(fn) {
+      this._dispose = fn();
+    },
+  };
+  mod.apply(fakeCtx);
+  assert.equal(registeredSlots.length, 1);
+  assert.equal(registeredSlots[0].meta.name, "conversation.input.right");
+  assert.equal(registeredSlots[0].meta.id, "dsh-screenshot-composer-btn");
+  assert.equal(typeof registeredSlots[0].comp, "function");
+  fakeCtx._dispose?.();
 });

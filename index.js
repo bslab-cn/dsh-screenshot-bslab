@@ -328,6 +328,22 @@ function hasDshConnectionGate(connection) {
   );
 }
 
+function safeCtxGet(scope, key) {
+  if (!scope) return null;
+  if (typeof scope.get === "function") {
+    try {
+      return scope.get(key) ?? null;
+    } catch {
+      return null;
+    }
+  }
+  try {
+    return scope[key] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export function mountScreenshotRoutes(scope, webServer, connection, config) {
   if (!webServer || typeof webServer.register !== "function") return false;
   if (!hasDshConnectionGate(connection)) return false;
@@ -407,9 +423,9 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
     },
   ];
 
-  const disposers = routes.map((route) => webServer.register(route));
-  if (typeof scope?.effect === "function") {
-    scope.effect(() => () => {
+  const registerAll = () => {
+    const disposers = routes.map((route) => webServer.register(route));
+    return () => {
       globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
       for (const dispose of disposers) {
         try {
@@ -417,7 +433,12 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           else dispose?.dispose?.();
         } catch {}
       }
-    });
+    };
+  };
+  if (typeof scope?.effect === "function") {
+    scope.effect(registerAll);
+  } else {
+    registerAll();
   }
   return true;
 }
@@ -427,17 +448,19 @@ export function apply(ctx, rawConfig = {}) {
   if (!config.enabled) return;
 
   let routesMounted = false;
-  const directWeb = ctx?.webServer ?? ctx?.get?.("webServer");
-  const directConn = ctx?.connection ?? ctx?.get?.("connection");
+  const directWeb = safeCtxGet(ctx, "webServer");
+  const directConn = safeCtxGet(ctx, "connection");
   if (directWeb && directConn) {
     routesMounted = mountScreenshotRoutes(ctx, directWeb, directConn, config);
   }
   if (!routesMounted && typeof ctx?.inject === "function") {
     ctx.inject(["webServer", "connection"], (sub) => {
       if (routesMounted) return;
-      const ws = sub?.webServer ?? sub?.get?.("webServer") ?? ctx?.get?.("webServer");
-      const conn = sub?.connection ?? sub?.get?.("connection") ?? ctx?.get?.("connection");
-      routesMounted = mountScreenshotRoutes(sub, ws, conn, config);
+      const ws = safeCtxGet(sub, "webServer") ?? safeCtxGet(ctx, "webServer");
+      const conn = safeCtxGet(sub, "connection") ?? safeCtxGet(ctx, "connection");
+      if (ws && conn) {
+        routesMounted = mountScreenshotRoutes(sub, ws, conn, config);
+      }
     });
   }
 }
