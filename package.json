@@ -1,7 +1,15 @@
 {
   "name": "dsh-screenshot",
-  "version": "0.1.0",
-  "description": "DeepSeek Harness (DSH) 微信风格一键截图插件：输入框快捷按钮、可选隐藏 DSH 窗口截屏、内置轻量标注浮层（矩形/箭头/画笔/马赛克/文字/撤销）、截完自动塞进聊天输入框附件栏。",
+  "version": "0.2.0",
+  "description": "DeepSeek Harness (DSH) 微信风格一键截图与标注插件：输入框快捷按钮与快捷键、智能隐藏窗口截屏、Retina高清标注浮层（矩形/箭头/①②③序号/画笔/荧光笔/马赛克/文字/二次裁剪/重做）、剪贴板标注、内存历史与跨平台兜底。",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "screenshot",
+    "annotation",
+    "productivity"
+  ],
   "type": "module",
   "license": "MIT",
   "main": "./index.js",
@@ -18,7 +26,9 @@
     "index.js",
     "client.js",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "README.en.md",
+    "LICENSE"
   ],
   "engines": {
     "dsh": ">=0.2.2-rc.5"

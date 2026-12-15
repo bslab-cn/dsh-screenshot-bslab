@@ -332,3 +332,36 @@ test("parsePngDimensions rejects oversized malformed PNG dimensions", () => {
   bad.writeUInt32BE(99999, 16);
   assert.deepEqual(parsePngDimensions(bad), { width: 0, height: 0 });
 });
+
+test("POST capture route blocks cross-site origin even when connection allows request", () => {
+  globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
+  const registered = new Map();
+  const webServer = {
+    register(route) {
+      registered.set(route.path, route.handler);
+      return () => registered.delete(route.path);
+    },
+  };
+  const connection = { requestRejection: () => undefined };
+  let disposeFn = null;
+  mountScreenshotRoutes(
+    { effect(fn) { disposeFn = fn(); } },
+    webServer,
+    connection,
+    DEFAULT_CONFIG,
+  );
+
+  const res = {
+    status: 0,
+    body: "",
+    writeHead(s) { this.status = s; },
+    end(b) { this.body = b; },
+  };
+  registered.get("/plugins/dsh-screenshot/capture")(
+    { method: "POST", headers: { origin: "https://attacker.example.com" } },
+    res,
+  );
+  assert.equal(res.status, 403);
+  assert.match(res.body, /cross-origin/);
+  disposeFn?.();
+});

@@ -1024,6 +1024,22 @@ const MAX_HISTORY_ITEMS = 6;
 
         function cleanup(result) {
           window.removeEventListener("keydown", onKeyDown, true);
+          clearCropSelection();
+          if (activeTextInput?.input) {
+            try {
+              activeTextInput.input.remove();
+            } catch {}
+            activeTextInput = null;
+          }
+          // Explicitly release GPU backing stores for high-DPI canvases
+          try {
+            canvas.width = 0;
+            canvas.height = 0;
+            fullBaseCanvas.width = 0;
+            fullBaseCanvas.height = 0;
+            displayBaseCanvas.width = 0;
+            displayBaseCanvas.height = 0;
+          } catch {}
           if (root.parentNode) root.parentNode.removeChild(root);
           resolve(result);
         }
@@ -2089,6 +2105,11 @@ const MAX_HISTORY_ITEMS = 6;
         });
 
         return () => {
+          if (toastTimer) {
+            clearTimeout(toastTimer);
+            toastTimer = null;
+          }
+          clearHistory();
           for (const fn of disposers) {
             try {
               fn();
