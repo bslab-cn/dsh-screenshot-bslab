@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { existsSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +19,44 @@ export const DEFAULT_CONFIG = Object.freeze({
 const MAX_CLIPBOARD_BODY_BYTES = 28 * 1024 * 1024;
 const CAPTURE_TIMEOUT_MS = 180_000;
 const HIDE_WINDOW_DELAY_MS = 240;
+
+const activeTempPaths = new Set();
+let exitCleanupRegistered = false;
+
+function registerProcessTempCleanup() {
+  if (exitCleanupRegistered) return;
+  exitCleanupRegistered = true;
+  const purge = () => {
+    for (const p of activeTempPaths) {
+      try {
+        if (existsSync(p)) rmSync(p, { recursive: true, force: true });
+      } catch {}
+    }
+    activeTempPaths.clear();
+  };
+  process.once("exit", purge);
+}
+
+/**
+ * Create a private 0700 temp directory for sensitive screenshot files so other
+ * local users cannot inspect captured images before cleanup.
+ */
+export function createPrivateTempFile(prefix = "dsh-screenshot-", ext = ".png") {
+  registerProcessTempCleanup();
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    chmodSync(dir, 0o700);
+  } catch {}
+  activeTempPaths.add(dir);
+  const filePath = join(dir, `${Date.now()}-${crypto.randomBytes(4).toString("hex")}${ext}`);
+  const cleanup = () => {
+    try {
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+    } catch {}
+    activeTempPaths.delete(dir);
+  };
+  return { dir, filePath, cleanup };
+}
 
 export function normalizeScreenshotConfig(raw = {}) {
   const boolOr = (val, fallback) => (typeof val === "boolean" ? val : fallback);
@@ -129,22 +167,17 @@ export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAs
   if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 24) {
     return { ok: false, error: "无效的 PNG 图片数据" };
   }
-  const tmpPath = join(
-    tmpdir(),
-    `dsh-screenshot-clip-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`,
-  );
+  const tmp = createPrivateTempFile("dsh-ss-clip-", ".png");
   try {
-    writeFileSync(tmpPath, pngBuffer);
-    const escapedPath = tmpPath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    writeFileSync(tmp.filePath, pngBuffer, { mode: 0o600 });
+    const escapedPath = tmp.filePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
     const script = `set the clipboard to (read (POSIX file "${escapedPath}") as «class PNGf»)`;
     await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err?.message || "写入系统剪贴板失败" };
   } finally {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {}
+    tmp.cleanup();
   }
 }
 
@@ -164,9 +197,8 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
   const copyToClipboard = Boolean(options.copyToClipboard);
   const playSound = Boolean(options.playSound);
 
-  const tmpPath =
-    deps.tmpPath ??
-    join(tmpdir(), `dsh-screenshot-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.png`);
+  const ownedTmp = deps.tmpPath ? null : createPrivateTempFile("dsh-ss-cap-", ".png");
+  const tmpPath = deps.tmpPath ?? ownedTmp.filePath;
 
   let hidWindow = false;
   try {
@@ -204,6 +236,10 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       return { ok: true, cancelled: true };
     }
 
+    try {
+      chmodSync(tmpPath, 0o600);
+    } catch {}
+
     const st = statSync(tmpPath);
     if (!st.isFile() || st.size <= 0) {
       return { ok: true, cancelled: true };
@@ -233,9 +269,13 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
     };
   } finally {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {}
+    if (ownedTmp) {
+      ownedTmp.cleanup();
+    } else {
+      try {
+        if (existsSync(tmpPath)) unlinkSync(tmpPath);
+      } catch {}
+    }
     if (hidWindow) {
       await setDshWindowVisible(true, execImpl);
     }

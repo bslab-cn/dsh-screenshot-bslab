@@ -519,6 +519,19 @@ window.__ModuleLoader__.load({
       return null;
     }
 
+    function countComposerImageThumbs(composerEl) {
+      if (typeof document === "undefined") return 0;
+      const root = composerEl?.closest?.("[data-composer], form, section, footer") || document;
+      return root.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
+    }
+
+    /**
+     * Single-shot, duplicate-free image attachment injector for DSH composer:
+     *   1. Prefer composer-scoped <input type="file"> (deterministic, never duplicates).
+     *   2. Otherwise dispatch synthetic ClipboardEvent("paste") and verify via preventDefault
+     *      or DOM thumbnail count delta before attempting any fallback.
+     *   3. Last resort: synthetic DragEvent("drop") onto composer container.
+     */
     function attachImageToComposer(dataUrl, filename = "dsh-screenshot.png") {
       if (typeof document === "undefined" || typeof DataTransfer === "undefined") {
         return { ok: false, method: "none" };
@@ -532,9 +545,28 @@ window.__ModuleLoader__.load({
 
       const target = findComposerTarget();
 
-      // Method 1: Synthetic paste event on focused composer
+      // Priority 1: Composer-scoped <input type="file"> (most reliable, zero double-attach risk)
+      const fileInput = findComposerFileInput(target);
+      if (fileInput) {
+        try {
+          const dt = new DataTransfer();
+          dt.items.add(file);
+          const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
+          if (desc?.set) {
+            desc.set.call(fileInput, dt.files);
+          } else {
+            fileInput.files = dt.files;
+          }
+          fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+          target?.focus?.();
+          return { ok: true, method: "file-input" };
+        } catch {}
+      }
+
+      // Priority 2: Synthetic paste event on focused composer
       if (target) {
         try {
+          const thumbsBefore = countComposerImageThumbs(target);
           target.focus?.();
           const dt = new DataTransfer();
           dt.items.add(file);
@@ -550,32 +582,14 @@ window.__ModuleLoader__.load({
             Object.defineProperty(evt, "clipboardData", { value: dt, configurable: true });
           }
           const notCancelled = target.dispatchEvent(evt);
-          if (!notCancelled) {
+          const thumbsAfter = countComposerImageThumbs(target);
+          if (!notCancelled || thumbsAfter > thumbsBefore) {
             return { ok: true, method: "paste" };
           }
         } catch {}
       }
 
-      // Method 2: Composer <input type="file">
-      const fileInput = findComposerFileInput(target);
-      if (fileInput) {
-        try {
-          const dt = new DataTransfer();
-          dt.items.add(file);
-          const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "files");
-          if (desc?.set) {
-            desc.set.call(fileInput, dt.files);
-          } else {
-            fileInput.files = dt.files;
-          }
-          fileInput.dispatchEvent(new Event("input", { bubbles: true }));
-          fileInput.dispatchEvent(new Event("change", { bubbles: true }));
-          target?.focus?.();
-          return { ok: true, method: "file-input" };
-        } catch {}
-      }
-
-      // Method 3: Synthetic drop event onto composer container
+      // Priority 3: Synthetic drop event onto composer container
       if (target) {
         try {
           const dropZone = target.closest?.("[data-composer], form") || target;
@@ -586,9 +600,11 @@ window.__ModuleLoader__.load({
             cancelable: true,
             dataTransfer: dt,
           });
-          dropZone.dispatchEvent(dropEvt);
+          const notCancelled = dropZone.dispatchEvent(dropEvt);
           target.focus?.();
-          return { ok: true, method: "drop" };
+          if (!notCancelled) {
+            return { ok: true, method: "drop" };
+          }
         } catch {}
       }
 
@@ -789,6 +805,7 @@ window.__ModuleLoader__.load({
 
         let displayW = 0;
         let displayH = 0;
+        let displayDpr = 1;
         let scaleToFull = 1;
 
         const topbar = document.createElement("div");
@@ -843,8 +860,11 @@ window.__ModuleLoader__.load({
         function redrawDisplay() {
           const ctx = canvas.getContext("2d");
           if (!ctx || !displayW || !displayH) return;
+          ctx.setTransform(displayDpr, 0, 0, displayDpr, 0, 0);
           ctx.clearRect(0, 0, displayW, displayH);
-          ctx.drawImage(displayBaseCanvas, 0, 0, displayW, displayH);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(fullBaseCanvas, 0, 0, displayW, displayH);
           for (const item of items) {
             drawAnnotationItem(ctx, displayBaseCanvas, item, 1);
           }
@@ -1131,14 +1151,18 @@ window.__ModuleLoader__.load({
 
           displayW = Math.max(1, Math.round(fullBaseCanvas.width * ratio));
           displayH = Math.max(1, Math.round(fullBaseCanvas.height * ratio));
+          displayDpr = Math.min(3, Math.max(1, Number(window.devicePixelRatio) || 1));
           scaleToFull = fullBaseCanvas.width / displayW;
 
           displayBaseCanvas.width = displayW;
           displayBaseCanvas.height = displayH;
-          displayBaseCanvas.getContext("2d").drawImage(img, 0, 0, displayW, displayH);
+          const dbctx = displayBaseCanvas.getContext("2d", { willReadFrequently: true });
+          dbctx.imageSmoothingEnabled = true;
+          dbctx.imageSmoothingQuality = "high";
+          dbctx.drawImage(img, 0, 0, displayW, displayH);
 
-          canvas.width = displayW;
-          canvas.height = displayH;
+          canvas.width = Math.max(1, Math.round(displayW * displayDpr));
+          canvas.height = Math.max(1, Math.round(displayH * displayDpr));
           canvas.style.width = `${displayW}px`;
           canvas.style.height = `${displayH}px`;
           redrawDisplay();

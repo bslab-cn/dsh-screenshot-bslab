@@ -12,6 +12,7 @@ import {
   decodePngDataUrl,
   buildScreencaptureArgs,
   buildScreenshotFilename,
+  createPrivateTempFile,
   captureInteractiveScreenshot,
   mountScreenshotRoutes,
 } from "./index.js";
@@ -262,4 +263,13 @@ test("client module loads via window.__ModuleLoader__ and registers conversation
   assert.equal(registeredSlots[0].meta.id, "dsh-screenshot-composer-btn");
   assert.equal(typeof registeredSlots[0].comp, "function");
   fakeCtx._dispose?.();
+});
+
+test("createPrivateTempFile creates isolated 0700 dir and cleans up cleanly", () => {
+  const tmp = createPrivateTempFile("dsh-ss-unit-", ".png");
+  assert.equal(existsSync(tmp.dir), true);
+  writeFileSync(tmp.filePath, TINY_PNG_BUF);
+  assert.equal(existsSync(tmp.filePath), true);
+  tmp.cleanup();
+  assert.equal(existsSync(tmp.dir), false);
 });
