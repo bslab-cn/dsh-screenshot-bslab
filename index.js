@@ -160,6 +160,53 @@ export async function setDshWindowVisible(visible, execImpl = execFileAsync) {
   }
 }
 
+export async function readPngFromClipboard(execImpl = execFileAsync, platform = process.platform) {
+  if (platform !== "darwin") {
+    return { ok: false, error: "当前平台暂不支持原生读取系统剪贴板图片" };
+  }
+  const tmp = createPrivateTempFile("dsh-ss-clipread-", ".png");
+  try {
+    const escapedPath = tmp.filePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+    const script = [
+      `set outFile to POSIX file "${escapedPath}"`,
+      "try",
+      "  set imgData to the clipboard as «class PNGf»",
+      "  set refNum to open for access outFile with write permission",
+      "  set eof of refNum to 0",
+      "  write imgData to refNum",
+      "  close access refNum",
+      "on error errMsg",
+      "  try",
+      "    close access outFile",
+      "  end try",
+      "  error errMsg",
+      "end try",
+    ].join("\n");
+    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
+    if (!existsSync(tmp.filePath)) {
+      return { ok: false, error: "系统剪贴板里当前没有 PNG 图片" };
+    }
+    const buf = readFileSync(tmp.filePath);
+    const { width, height } = parsePngDimensions(buf);
+    if (width <= 0 || height <= 0) {
+      return { ok: false, error: "剪贴板图片格式无效" };
+    }
+    return {
+      ok: true,
+      filename: buildScreenshotFilename(),
+      mimeType: "image/png",
+      width,
+      height,
+      bytes: buf.length,
+      dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
+    };
+  } catch {
+    return { ok: false, error: "系统剪贴板里当前没有图片，请先复制或截一张图" };
+  } finally {
+    tmp.cleanup();
+  }
+}
+
 export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAsync) {
   if (process.platform !== "darwin") {
     return { ok: false, error: "当前仅支持 macOS 系统剪贴板写入" };
@@ -458,6 +505,22 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           sendJson(res, clipRes.ok ? 200 : 500, clipRes);
         } catch (err) {
           sendJson(res, 400, { ok: false, error: err?.message || "写入剪贴板失败" });
+        }
+      }),
+    },
+    {
+      kind: "exact",
+      path: "/plugins/dsh-screenshot/clipboard-read",
+      handler: guardDshRouteHandler(connection, async (req, res) => {
+        if (req.method !== "POST") {
+          sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
+          return;
+        }
+        try {
+          const clipRes = await readPngFromClipboard();
+          sendJson(res, clipRes.ok ? 200 : 404, clipRes);
+        } catch (err) {
+          sendJson(res, 500, { ok: false, error: err?.message || "读取剪贴板图片失败" });
         }
       }),
     },

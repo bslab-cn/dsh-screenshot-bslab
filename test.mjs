@@ -13,6 +13,7 @@ import {
   buildScreencaptureArgs,
   buildScreenshotFilename,
   createPrivateTempFile,
+  readPngFromClipboard,
   captureInteractiveScreenshot,
   mountScreenshotRoutes,
 } from "./index.js";
@@ -174,6 +175,7 @@ test("mountScreenshotRoutes enforces connection guard and serves health endpoint
   assert.ok(registered.has("/plugins/dsh-screenshot/health"));
   assert.ok(registered.has("/plugins/dsh-screenshot/capture"));
   assert.ok(registered.has("/plugins/dsh-screenshot/clipboard"));
+  assert.ok(registered.has("/plugins/dsh-screenshot/clipboard-read"));
 
   // Unauthorized request blocked
   const blockedRes = {
@@ -272,4 +274,25 @@ test("createPrivateTempFile creates isolated 0700 dir and cleans up cleanly", ()
   assert.equal(existsSync(tmp.filePath), true);
   tmp.cleanup();
   assert.equal(existsSync(tmp.dir), false);
+});
+
+test("readPngFromClipboard parses clipboard PNG and handles empty clipboard", async () => {
+  const okExec = async (_cmd, args) => {
+    const match = String(args[1] || "").match(/POSIX file "([^"]+)"/);
+    assert.ok(match);
+    writeFileSync(match[1], TINY_PNG_BUF);
+    return { stdout: "", stderr: "" };
+  };
+  const okRes = await readPngFromClipboard(okExec, "darwin");
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.width, 1);
+  assert.equal(okRes.height, 1);
+  assert.equal(okRes.dataUrl, `data:image/png;base64,${TINY_PNG_BASE64}`);
+
+  const emptyExec = async () => {
+    throw new Error("Can't make clipboard into type PNGf");
+  };
+  const emptyRes = await readPngFromClipboard(emptyExec, "darwin");
+  assert.equal(emptyRes.ok, false);
+  assert.match(emptyRes.error, /剪贴板/);
 });

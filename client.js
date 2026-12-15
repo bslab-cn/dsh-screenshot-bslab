@@ -81,6 +81,46 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
+const MAX_HISTORY_ITEMS = 6;
+    const recentHistory = [];
+    const historyListeners = new Set();
+
+    function pushHistoryEntry(entry) {
+      if (!entry?.dataUrl) return;
+      const item = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        dataUrl: entry.dataUrl,
+        rawDataUrl: entry.rawDataUrl || entry.dataUrl,
+        filename: entry.filename || "dsh-screenshot.png",
+        width: entry.width || 0,
+        height: entry.height || 0,
+        createdAt: Date.now(),
+      };
+      recentHistory.unshift(item);
+      if (recentHistory.length > MAX_HISTORY_ITEMS) {
+        recentHistory.length = MAX_HISTORY_ITEMS;
+      }
+      for (const fn of historyListeners) {
+        try {
+          fn([...recentHistory]);
+        } catch {}
+      }
+    }
+
+    function clearHistory() {
+      recentHistory.length = 0;
+      for (const fn of historyListeners) {
+        try {
+          fn([]);
+        } catch {}
+      }
+    }
+
+    function subscribeHistory(fn) {
+      historyListeners.add(fn);
+      return () => historyListeners.delete(fn);
+    }
+
     const prefListeners = new Set();
     let currentPrefs = loadPrefs();
 
@@ -424,6 +464,77 @@ window.__ModuleLoader__.load({
 .dsh-ss-toast.err {
   border-color: rgba(239, 68, 68, 0.55);
   background: rgba(45, 16, 19, 0.95);
+}
+.dsh-ss-history-box {
+  padding: 4px 6px 2px;
+}
+.dsh-ss-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  opacity: 0.68;
+  margin-bottom: 6px;
+}
+.dsh-ss-history-clear {
+  border: none;
+  background: transparent;
+  color: #f87171;
+  font-size: 11px;
+  cursor: pointer;
+  padding: 0 2px;
+}
+.dsh-ss-history-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.dsh-ss-hist-card {
+  position: relative;
+  height: 44px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #111827;
+  cursor: pointer;
+}
+.dsh-ss-hist-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dsh-ss-hist-edit {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: rgba(17, 24, 39, 0.82);
+  color: #f9fafb;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dsh-ss-hist-edit:hover {
+  background: #3b82f6;
+}
+.dsh-ss-crop-bar {
+  position: absolute;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background: rgba(20, 24, 31, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 `;
       document.head.appendChild(style);
@@ -838,8 +949,12 @@ window.__ModuleLoader__.load({
         let items = [];
         let redoStack = [];
         let draft = null;
+        let cropRect = null;
+        let cropBarEl = null;
         let drawing = false;
         let activeTextInput = null;
+        let currentWidth = captureResult.width;
+        let currentHeight = captureResult.height;
 
         function nextStepNumber() {
           let max = 0;
@@ -888,7 +1003,7 @@ window.__ModuleLoader__.load({
         const infoLeft = document.createElement("span");
         infoLeft.textContent = `截图预览 · ${captureResult.width} × ${captureResult.height}`;
         const infoRight = document.createElement("span");
-        infoRight.textContent = "1-7 切工具 · ⌘Z 撤销 · ⌘⇧Z 重做 · ⌘C 复制 · 回车插入 · Esc 取消";
+        infoRight.textContent = "1-8 切工具 · ⌘Z 撤销 · ⌘⇧Z 重做 · ⌘C 复制 · 回车插入 · Esc 取消";
         topbar.append(infoLeft, infoRight);
 
         const stage = document.createElement("div");
@@ -932,6 +1047,120 @@ window.__ModuleLoader__.load({
           syncToolbarState();
         }
 
+        function clearCropSelection() {
+          cropRect = null;
+          if (cropBarEl) {
+            cropBarEl.remove();
+            cropBarEl = null;
+          }
+        }
+
+        function mountDisplayFromFullBase() {
+          const maxW = Math.max(320, window.innerWidth - 88);
+          const maxH = Math.max(220, window.innerHeight - 170);
+          const ratio = Math.min(1, maxW / fullBaseCanvas.width, maxH / fullBaseCanvas.height);
+
+          displayW = Math.max(1, Math.round(fullBaseCanvas.width * ratio));
+          displayH = Math.max(1, Math.round(fullBaseCanvas.height * ratio));
+          displayDpr = Math.min(3, Math.max(1, Number(window.devicePixelRatio) || 1));
+          scaleToFull = fullBaseCanvas.width / displayW;
+
+          displayBaseCanvas.width = displayW;
+          displayBaseCanvas.height = displayH;
+          const dbctx = displayBaseCanvas.getContext("2d", { willReadFrequently: true });
+          dbctx.imageSmoothingEnabled = true;
+          dbctx.imageSmoothingQuality = "high";
+          dbctx.clearRect(0, 0, displayW, displayH);
+          dbctx.drawImage(fullBaseCanvas, 0, 0, displayW, displayH);
+
+          canvas.width = Math.max(1, Math.round(displayW * displayDpr));
+          canvas.height = Math.max(1, Math.round(displayH * displayDpr));
+          canvas.style.width = `${displayW}px`;
+          canvas.style.height = `${displayH}px`;
+
+          currentWidth = fullBaseCanvas.width;
+          currentHeight = fullBaseCanvas.height;
+          infoLeft.textContent = `截图预览 · ${currentWidth} × ${currentHeight}`;
+          redrawDisplay();
+        }
+
+        function applyCropSelection() {
+          if (!cropRect) return;
+          const rx = Math.max(0, Math.min(cropRect.x1, cropRect.x2));
+          const ry = Math.max(0, Math.min(cropRect.y1, cropRect.y2));
+          const rw = Math.abs(cropRect.x2 - cropRect.x1);
+          const rh = Math.abs(cropRect.y2 - cropRect.y1);
+          if (rw < 12 || rh < 12) {
+            clearCropSelection();
+            redrawDisplay();
+            return;
+          }
+
+          // Bake existing annotations into fullBaseCanvas before cropping
+          const baked = document.createElement("canvas");
+          baked.width = fullBaseCanvas.width;
+          baked.height = fullBaseCanvas.height;
+          const bctx = baked.getContext("2d");
+          bctx.drawImage(fullBaseCanvas, 0, 0);
+          for (const item of items) {
+            drawAnnotationItem(bctx, fullBaseCanvas, item, scaleToFull);
+          }
+
+          const sx = Math.max(0, Math.round(rx * scaleToFull));
+          const sy = Math.max(0, Math.round(ry * scaleToFull));
+          const sw = Math.max(1, Math.min(baked.width - sx, Math.round(rw * scaleToFull)));
+          const sh = Math.max(1, Math.min(baked.height - sy, Math.round(rh * scaleToFull)));
+
+          fullBaseCanvas.width = sw;
+          fullBaseCanvas.height = sh;
+          fullBaseCanvas.getContext("2d").drawImage(baked, sx, sy, sw, sh, 0, 0, sw, sh);
+
+          items = [];
+          redoStack = [];
+          clearCropSelection();
+          tool = "rect";
+          mountDisplayFromFullBase();
+          syncToolbarState();
+        }
+
+        function showCropConfirmBar() {
+          if (cropBarEl) cropBarEl.remove();
+          if (!cropRect) return;
+          const x = Math.min(cropRect.x1, cropRect.x2);
+          const y = Math.max(cropRect.y1, cropRect.y2);
+          const bar = document.createElement("div");
+          bar.className = "dsh-ss-crop-bar";
+          bar.style.left = `${Math.min(Math.max(6, x), Math.max(6, displayW - 140))}px`;
+          bar.style.top = `${Math.min(Math.max(6, y + 6), Math.max(6, displayH - 38))}px`;
+
+          const ok = document.createElement("button");
+          ok.type = "button";
+          ok.className = "dsh-ss-primary";
+          ok.style.height = "26px";
+          ok.style.padding = "0 10px";
+          ok.textContent = "确认裁剪";
+          ok.addEventListener("click", (e) => {
+            e.stopPropagation();
+            applyCropSelection();
+          });
+
+          const no = document.createElement("button");
+          no.type = "button";
+          no.className = "dsh-ss-secondary";
+          no.style.height = "26px";
+          no.style.padding = "0 8px";
+          no.textContent = "取消";
+          no.addEventListener("click", (e) => {
+            e.stopPropagation();
+            clearCropSelection();
+            redrawDisplay();
+          });
+
+          bar.append(ok, no);
+          canvasBox.appendChild(bar);
+          cropBarEl = bar;
+        }
+
         function redrawDisplay() {
           const ctx = canvas.getContext("2d");
           if (!ctx || !displayW || !displayH) return;
@@ -946,11 +1175,28 @@ window.__ModuleLoader__.load({
           if (draft) {
             drawAnnotationItem(ctx, displayBaseCanvas, draft, 1);
           }
+          if (cropRect) {
+            const cx = Math.min(cropRect.x1, cropRect.x2);
+            const cy = Math.min(cropRect.y1, cropRect.y2);
+            const cw = Math.abs(cropRect.x2 - cropRect.x1);
+            const ch = Math.abs(cropRect.y2 - cropRect.y1);
+            ctx.save();
+            ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+            ctx.fillRect(0, 0, displayW, cy);
+            ctx.fillRect(0, cy + ch, displayW, displayH - (cy + ch));
+            ctx.fillRect(0, cy, cx, ch);
+            ctx.fillRect(cx + cw, cy, displayW - (cx + cw), ch);
+            ctx.strokeStyle = "#38bdf8";
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            ctx.strokeRect(cx, cy, cw, ch);
+            ctx.restore();
+          }
         }
 
         function exportFullResDataUrl() {
           commitActiveText();
-          if (items.length === 0) {
+          if (items.length === 0 && currentWidth === captureResult.width && currentHeight === captureResult.height) {
             return captureResult.dataUrl;
           }
           const out = document.createElement("canvas");
@@ -1022,6 +1268,12 @@ window.__ModuleLoader__.load({
 
           drawing = true;
           canvas.setPointerCapture?.(evt.pointerId);
+          if (tool === "crop") {
+            clearCropSelection();
+            cropRect = { x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y };
+            redrawDisplay();
+            return;
+          }
           if (tool === "rect" || tool === "arrow") {
             draft = { type: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: strokeWidth };
           } else if (tool === "pen" || tool === "highlighter") {
@@ -1038,8 +1290,15 @@ window.__ModuleLoader__.load({
         });
 
         canvas.addEventListener("pointermove", (evt) => {
-          if (!drawing || !draft) return;
+          if (!drawing) return;
           const pt = getLocalPoint(evt);
+          if (tool === "crop" && cropRect) {
+            cropRect.x2 = pt.x;
+            cropRect.y2 = pt.y;
+            redrawDisplay();
+            return;
+          }
+          if (!draft) return;
           if (draft.type === "rect" || draft.type === "arrow") {
             draft.x2 = pt.x;
             draft.y2 = pt.y;
@@ -1050,8 +1309,20 @@ window.__ModuleLoader__.load({
         });
 
         const finishStroke = () => {
-          if (!drawing || !draft) return;
+          if (!drawing) return;
           drawing = false;
+          if (tool === "crop" && cropRect) {
+            const rw = Math.abs(cropRect.x2 - cropRect.x1);
+            const rh = Math.abs(cropRect.y2 - cropRect.y1);
+            if (rw >= 12 && rh >= 12) {
+              showCropConfirmBar();
+            } else {
+              clearCropSelection();
+            }
+            redrawDisplay();
+            return;
+          }
+          if (!draft) return;
           const keep =
             draft.type === "rect" || draft.type === "arrow"
               ? Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) >= 4
@@ -1075,6 +1346,7 @@ window.__ModuleLoader__.load({
           { id: "highlighter", label: "荧光", key: "5" },
           { id: "mosaic", label: "马赛克", key: "6" },
           { id: "text", label: "文字", key: "7" },
+          { id: "crop", label: "裁剪", key: "8" },
         ];
         const toolButtons = new Map();
         const swatchButtons = new Map();
@@ -1217,14 +1489,23 @@ window.__ModuleLoader__.load({
           if (evt.key === "Escape") {
             evt.preventDefault();
             evt.stopPropagation();
+            if (cropRect) {
+              clearCropSelection();
+              redrawDisplay();
+              return;
+            }
             cleanup({ action: "cancel" });
             return;
           }
           if (evt.key === "Enter" && !evt.shiftKey) {
             evt.preventDefault();
             evt.stopPropagation();
+            if (cropRect) {
+              applyCropSelection();
+              return;
+            }
             const finalUrl = exportFullResDataUrl();
-            cleanup({ action: "attach", dataUrl: finalUrl });
+            cleanup({ action: "attach", dataUrl: finalUrl, width: currentWidth, height: currentHeight });
             return;
           }
           const lowerKey = evt.key.toLowerCase();
@@ -1264,28 +1545,7 @@ window.__ModuleLoader__.load({
           fullBaseCanvas.width = img.naturalWidth || captureResult.width;
           fullBaseCanvas.height = img.naturalHeight || captureResult.height;
           fullBaseCanvas.getContext("2d").drawImage(img, 0, 0);
-
-          const maxW = Math.max(320, window.innerWidth - 88);
-          const maxH = Math.max(220, window.innerHeight - 170);
-          const ratio = Math.min(1, maxW / fullBaseCanvas.width, maxH / fullBaseCanvas.height);
-
-          displayW = Math.max(1, Math.round(fullBaseCanvas.width * ratio));
-          displayH = Math.max(1, Math.round(fullBaseCanvas.height * ratio));
-          displayDpr = Math.min(3, Math.max(1, Number(window.devicePixelRatio) || 1));
-          scaleToFull = fullBaseCanvas.width / displayW;
-
-          displayBaseCanvas.width = displayW;
-          displayBaseCanvas.height = displayH;
-          const dbctx = displayBaseCanvas.getContext("2d", { willReadFrequently: true });
-          dbctx.imageSmoothingEnabled = true;
-          dbctx.imageSmoothingQuality = "high";
-          dbctx.drawImage(img, 0, 0, displayW, displayH);
-
-          canvas.width = Math.max(1, Math.round(displayW * displayDpr));
-          canvas.height = Math.max(1, Math.round(displayH * displayDpr));
-          canvas.style.width = `${displayW}px`;
-          canvas.style.height = `${displayH}px`;
-          redrawDisplay();
+          mountDisplayFromFullBase();
         };
 
         img.onerror = () => {
@@ -1304,6 +1564,96 @@ window.__ModuleLoader__.load({
         try {
           fn(captureBusy);
         } catch {}
+      }
+    }
+
+    async function finalizeAndDeliverImage(res, prefs, rawDataUrl) {
+      let finalDataUrl = res.dataUrl;
+      let finalW = res.width || 0;
+      let finalH = res.height || 0;
+      if (prefs.autoAnnotate) {
+        const modalRes = await openAnnotationModal(res);
+        if (!modalRes || modalRes.action === "cancel") {
+          return;
+        }
+        finalDataUrl = modalRes.dataUrl || res.dataUrl;
+        finalW = modalRes.width || finalW;
+        finalH = modalRes.height || finalH;
+        if (modalRes.action === "copy") {
+          pushHistoryEntry({
+            dataUrl: finalDataUrl,
+            rawDataUrl: rawDataUrl || res.dataUrl,
+            filename: res.filename,
+            width: finalW,
+            height: finalH,
+          });
+          const copied = await copyDataUrlToSystemClipboard(finalDataUrl);
+          showToast(copied ? "已将标注截图复制到系统剪贴板" : "复制剪贴板失败，请重试", !copied);
+          return;
+        }
+        if (prefs.copyToClipboard) {
+          void copyDataUrlToSystemClipboard(finalDataUrl);
+        }
+      }
+
+      pushHistoryEntry({
+        dataUrl: finalDataUrl,
+        rawDataUrl: rawDataUrl || res.dataUrl,
+        filename: res.filename,
+        width: finalW,
+        height: finalH,
+      });
+
+      const attached = attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png");
+      if (attached.ok) {
+        showToast("截图已插入输入框，按回车即可发送");
+      } else {
+        const copied = prefs.copyToClipboard ? true : await copyDataUrlToSystemClipboard(finalDataUrl);
+        showToast(
+          copied
+            ? "未找到输入框附件入口，已复制到剪贴板，请按 ⌘V 粘贴"
+            : "插入输入框失败，请重试",
+          !copied,
+        );
+      }
+    }
+
+    async function runClipboardAnnotateFlow() {
+      if (captureBusy) return;
+      setCaptureBusy(true);
+      try {
+        let imgRes = null;
+        try {
+          imgRes = await postJson("/plugins/dsh-screenshot/clipboard-read", {});
+        } catch {
+          // Fallback to browser Clipboard API
+          if (navigator.clipboard?.read) {
+            const items = await navigator.clipboard.read();
+            for (const item of items) {
+              const pngType = item.types.find((t) => t === "image/png" || t.startsWith("image/"));
+              if (pngType) {
+                const blob = await item.getType(pngType);
+                const dataUrl = await new Promise((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => resolve(String(reader.result || ""));
+                  reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
+                  reader.readAsDataURL(blob);
+                });
+                imgRes = { ok: true, dataUrl, filename: "dsh-clipboard.png", width: 0, height: 0 };
+                break;
+              }
+            }
+          }
+        }
+        if (!imgRes?.ok || !imgRes?.dataUrl) {
+          showToast("系统剪贴板里没有图片，请先复制或截一张图", true);
+          return;
+        }
+        await finalizeAndDeliverImage(imgRes, { ...currentPrefs, autoAnnotate: true }, imgRes.dataUrl);
+      } catch (err) {
+        showToast(err?.message || "读取剪贴板图片失败", true);
+      } finally {
+        setCaptureBusy(false);
       }
     }
 
@@ -1326,35 +1676,7 @@ window.__ModuleLoader__.load({
           return;
         }
 
-        let finalDataUrl = res.dataUrl;
-        if (prefs.autoAnnotate) {
-          const modalRes = await openAnnotationModal(res);
-          if (!modalRes || modalRes.action === "cancel") {
-            return;
-          }
-          finalDataUrl = modalRes.dataUrl || res.dataUrl;
-          if (modalRes.action === "copy") {
-            const copied = await copyDataUrlToSystemClipboard(finalDataUrl);
-            showToast(copied ? "已将标注截图复制到系统剪贴板" : "复制剪贴板失败，请重试", !copied);
-            return;
-          }
-          if (prefs.copyToClipboard) {
-            void copyDataUrlToSystemClipboard(finalDataUrl);
-          }
-        }
-
-        const attached = attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png");
-        if (attached.ok) {
-          showToast("截图已插入输入框，按回车即可发送");
-        } else {
-          const copied = prefs.copyToClipboard ? true : await copyDataUrlToSystemClipboard(finalDataUrl);
-          showToast(
-            copied
-              ? "未找到输入框附件入口，已复制到剪贴板，请按 ⌘V 粘贴"
-              : "插入输入框失败，请重试",
-            !copied,
-          );
-        }
+        await finalizeAndDeliverImage(res, prefs, res.dataUrl);
       } catch (err) {
         showToast(err?.message || "截图调用失败，请检查权限或重试", true);
       } finally {
@@ -1408,15 +1730,18 @@ window.__ModuleLoader__.load({
       return function DshScreenshotComposerControl() {
         const [prefs, setPrefs] = React.useState(() => currentPrefs);
         const [busy, setBusy] = React.useState(() => captureBusy);
+        const [history, setHistory] = React.useState(() => [...recentHistory]);
         const [open, setOpen] = React.useState(false);
         const wrapRef = React.useRef(null);
 
         React.useEffect(() => {
           ensureStyles();
           const unsubP = subscribePrefs(setPrefs);
+          const unsubH = subscribeHistory(setHistory);
           busyListeners.add(setBusy);
           return () => {
             unsubP();
+            unsubH();
             busyListeners.delete(setBusy);
           };
         }, []);
@@ -1493,6 +1818,18 @@ window.__ModuleLoader__.load({
                   },
                   h("span", null, "隐藏 DSH 窗口后截图"),
                 ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "dsh-ss-menu-item",
+                    onClick: () => {
+                      setOpen(false);
+                      void runClipboardAnnotateFlow();
+                    },
+                  },
+                  h("span", null, "标注剪贴板图片"),
+                ),
                 h("div", { className: "dsh-ss-menu-sep" }),
                 h(
                   "button",
@@ -1550,6 +1887,80 @@ window.__ModuleLoader__.load({
                     prefs.shortcutEnabled ? "✓" : "",
                   ),
                 ),
+                history.length > 0
+                  ? h(
+                      React.Fragment,
+                      null,
+                      h("div", { className: "dsh-ss-menu-sep" }),
+                      h(
+                        "div",
+                        { className: "dsh-ss-history-box" },
+                        h(
+                          "div",
+                          { className: "dsh-ss-history-head" },
+                          h("span", null, `最近截图（${history.length}，仅存内存）`),
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "dsh-ss-history-clear",
+                              onClick: () => clearHistory(),
+                            },
+                            "清空",
+                          ),
+                        ),
+                        h(
+                          "div",
+                          { className: "dsh-ss-history-grid" },
+                          history.map((item) =>
+                            h(
+                              "div",
+                              {
+                                key: item.id,
+                                className: "dsh-ss-hist-card",
+                                title: "点击直接插入输入框",
+                                onClick: () => {
+                                  setOpen(false);
+                                  const attached = attachImageToComposer(item.dataUrl, item.filename);
+                                  showToast(
+                                    attached.ok
+                                      ? "已从历史重新插入输入框"
+                                      : "插入失败，请点右上角✎重新标注或复制",
+                                    !attached.ok,
+                                  );
+                                },
+                              },
+                              h("img", { src: item.dataUrl, alt: item.filename }),
+                              h(
+                                "button",
+                                {
+                                  type: "button",
+                                  className: "dsh-ss-hist-edit",
+                                  title: "重新打开标注",
+                                  onClick: (e) => {
+                                    e.stopPropagation();
+                                    setOpen(false);
+                                    void finalizeAndDeliverImage(
+                                      {
+                                        ok: true,
+                                        dataUrl: item.rawDataUrl || item.dataUrl,
+                                        filename: item.filename,
+                                        width: item.width,
+                                        height: item.height,
+                                      },
+                                      { ...currentPrefs, autoAnnotate: true },
+                                      item.rawDataUrl || item.dataUrl,
+                                    );
+                                  },
+                                },
+                                "✎",
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : null,
               )
             : null,
         );
