@@ -14,6 +14,8 @@ import {
   buildScreenshotFilename,
   createPrivateTempFile,
   readPngFromClipboard,
+  detectCaptureBackend,
+  isAllowedLocalOrigin,
   captureInteractiveScreenshot,
   mountScreenshotRoutes,
 } from "./index.js";
@@ -295,4 +297,38 @@ test("readPngFromClipboard parses clipboard PNG and handles empty clipboard", as
   const emptyRes = await readPngFromClipboard(emptyExec, "darwin");
   assert.equal(emptyRes.ok, false);
   assert.match(emptyRes.error, /剪贴板/);
+});
+
+test("isAllowedLocalOrigin blocks cross-site origins and allows local/electron origins", () => {
+  assert.equal(isAllowedLocalOrigin({ headers: {} }), true);
+  assert.equal(isAllowedLocalOrigin({ headers: { origin: "http://127.0.0.1:51512" } }), true);
+  assert.equal(isAllowedLocalOrigin({ headers: { origin: "http://localhost:3000" } }), true);
+  assert.equal(isAllowedLocalOrigin({ headers: { origin: "dsh-app://desktop" } }), true);
+  assert.equal(isAllowedLocalOrigin({ headers: { origin: "https://evil.example.com" } }), false);
+  assert.equal(
+    isAllowedLocalOrigin({
+      headers: { origin: "http://127.0.0.1:51512", "sec-fetch-site": "cross-site" },
+    }),
+    false,
+  );
+});
+
+test("detectCaptureBackend selects macOS, Linux tools, or browser fallback cleanly", async () => {
+  assert.equal(detectCaptureBackend("darwin").backend, "macos-screencapture");
+  assert.equal(
+    detectCaptureBackend("linux", (p) => p === "/usr/bin/gnome-screenshot").backend,
+    "linux-gnome-screenshot",
+  );
+  assert.equal(detectCaptureBackend("linux", () => false).backend, "browser-display-media");
+  assert.equal(detectCaptureBackend("win32").backend, "browser-display-media");
+
+  const winRes = await captureInteractiveScreenshot({}, { platform: "win32" });
+  assert.equal(winRes.ok, false);
+  assert.equal(winRes.fallbackBrowser, true);
+});
+
+test("parsePngDimensions rejects oversized malformed PNG dimensions", () => {
+  const bad = Buffer.from(TINY_PNG_BUF);
+  bad.writeUInt32BE(99999, 16);
+  assert.deepEqual(parsePngDimensions(bad), { width: 0, height: 0 });
 });

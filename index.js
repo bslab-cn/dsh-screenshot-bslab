@@ -17,6 +17,7 @@ export const DEFAULT_CONFIG = Object.freeze({
 });
 
 const MAX_CLIPBOARD_BODY_BYTES = 28 * 1024 * 1024;
+const MAX_PNG_DIMENSION = 16384;
 const CAPTURE_TIMEOUT_MS = 180_000;
 const HIDE_WINDOW_DELAY_MS = 240;
 
@@ -85,10 +86,12 @@ export function parsePngDimensions(buf) {
     buf[6] === 0x1a &&
     buf[7] === 0x0a;
   if (!isPng) return { width: 0, height: 0 };
-  return {
-    width: buf.readUInt32BE(16),
-    height: buf.readUInt32BE(20),
-  };
+  const width = buf.readUInt32BE(16);
+  const height = buf.readUInt32BE(20);
+  if (width <= 0 || height <= 0 || width > MAX_PNG_DIMENSION || height > MAX_PNG_DIMENSION) {
+    return { width: 0, height: 0 };
+  }
+  return { width, height };
 }
 
 export function buildScreenshotFilename(now = new Date()) {
@@ -228,19 +231,52 @@ export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAs
   }
 }
 
+export function detectCaptureBackend(platform = process.platform, existsFn = existsSync) {
+  if (platform === "darwin") {
+    return {
+      backend: "macos-screencapture",
+      native: true,
+      cmd: "/usr/sbin/screencapture",
+      supportsHideWindow: true,
+    };
+  }
+  if (platform === "linux") {
+    const candidates = [
+      { backend: "linux-gnome-screenshot", cmd: "/usr/bin/gnome-screenshot", argsFor: (p) => ["-a", "-f", p] },
+      { backend: "linux-xfce4-screenshooter", cmd: "/usr/bin/xfce4-screenshooter", argsFor: (p) => ["-r", "-s", p] },
+      { backend: "linux-scrot", cmd: "/usr/bin/scrot", argsFor: (p) => ["-s", p] },
+    ];
+    for (const c of candidates) {
+      if (existsFn(c.cmd)) {
+        return { ...c, native: true, supportsHideWindow: false };
+      }
+    }
+  }
+  return {
+    backend: "browser-display-media",
+    native: false,
+    cmd: null,
+    supportsHideWindow: false,
+  };
+}
+
 export async function captureInteractiveScreenshot(options = {}, deps = {}) {
   const platform = deps.platform ?? process.platform;
-  if (platform !== "darwin") {
+  const existsFn = deps.existsFn ?? existsSync;
+  const driver = detectCaptureBackend(platform, existsFn);
+  if (!driver.native) {
     return {
       ok: false,
       cancelled: false,
-      error: "当前版本仅支持 macOS 原生框选截图（screencapture）",
+      fallbackBrowser: true,
+      backend: driver.backend,
+      error: "当前系统未检测到本机区域截图工具，将自动切换浏览器屏幕捕获模式",
     };
   }
 
   const execImpl = deps.execImpl ?? execFileAsync;
   const sleepImpl = deps.sleepImpl ?? sleep;
-  const hideWindow = Boolean(options.hideWindow);
+  const hideWindow = Boolean(options.hideWindow) && driver.supportsHideWindow;
   const copyToClipboard = Boolean(options.copyToClipboard);
   const playSound = Boolean(options.playSound);
 
@@ -256,12 +292,13 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       }
     }
 
-    const args = buildScreencaptureArgs(tmpPath, { playSound });
+    const args =
+      driver.backend === "macos-screencapture"
+        ? buildScreencaptureArgs(tmpPath, { playSound })
+        : driver.argsFor(tmpPath);
     try {
-      await execImpl("/usr/sbin/screencapture", args, { timeout: CAPTURE_TIMEOUT_MS });
+      await execImpl(driver.cmd, args, { timeout: CAPTURE_TIMEOUT_MS });
     } catch (err) {
-      // macOS screencapture exits with code 1 when the user presses Esc to cancel,
-      // or if Screen Recording permission is denied. Check whether file exists first.
       if (!existsSync(tmpPath)) {
         const stderrText = String(err?.stderr || "").toLowerCase();
         if (
@@ -345,6 +382,24 @@ function checkDshConnectionRejection(connection, req) {
   return 403;
 }
 
+export function isAllowedLocalOrigin(req) {
+  const headers = req?.headers || {};
+  const secFetchSite = String(headers["sec-fetch-site"] || "").toLowerCase();
+  if (secFetchSite === "cross-site") return false;
+
+  const origin = String(headers.origin || "").trim();
+  if (!origin) return true;
+  if (origin.startsWith("dsh-app://")) return true;
+
+  try {
+    const u = new URL(origin);
+    const host = u.hostname.toLowerCase();
+    return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  } catch {
+    return false;
+  }
+}
+
 export function guardDshRouteHandler(connection, handler) {
   return (req, res) => {
     const rejection = checkDshConnectionRejection(connection, req);
@@ -355,6 +410,15 @@ export function guardDshRouteHandler(connection, handler) {
         "Cache-Control": "no-store",
       });
       res.end(rejection === 401 ? "unauthorized" : "forbidden");
+      return;
+    }
+    if (req?.method !== "GET" && !isAllowedLocalOrigin(req)) {
+      res.writeHead(403, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+      });
+      res.end("forbidden: cross-origin screenshot request blocked");
       return;
     }
     return handler(req, res);
@@ -448,11 +512,14 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
           return;
         }
+        const driver = detectCaptureBackend();
         sendJson(res, 200, {
           ok: true,
           plugin: name,
           platform: process.platform,
-          supported: process.platform === "darwin",
+          supported: true,
+          backend: driver.backend,
+          nativeCapture: driver.native,
           busy: captureInFlight,
           config,
         });

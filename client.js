@@ -1657,16 +1657,83 @@ const MAX_HISTORY_ITEMS = 6;
       }
     }
 
+    async function captureViaBrowserDisplayMedia() {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        return { ok: false, cancelled: false, error: "当前浏览器不支持屏幕捕获接口" };
+      }
+      let stream = null;
+      try {
+        stream = await navigator.mediaDevices.getDisplayMedia({
+          video: { cursor: "never" },
+          audio: false,
+        });
+        const video = document.createElement("video");
+        video.muted = true;
+        video.playsInline = true;
+        video.srcObject = stream;
+        await new Promise((resolve, reject) => {
+          video.onloadedmetadata = () => resolve();
+          video.onerror = () => reject(new Error("屏幕视频流加载失败"));
+        });
+        await video.play();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+        const w = video.videoWidth;
+        const h = video.videoHeight;
+        if (!w || !h) {
+          return { ok: false, cancelled: false, error: "未能获取到有效屏幕画面" };
+        }
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        c.getContext("2d").drawImage(video, 0, 0, w, h);
+        const dataUrl = c.toDataURL("image/png");
+        c.width = 0;
+        c.height = 0;
+        return {
+          ok: true,
+          cancelled: false,
+          filename: `dsh-screenshot-${Date.now()}.png`,
+          mimeType: "image/png",
+          width: w,
+          height: h,
+          dataUrl,
+        };
+      } catch (err) {
+        if (err?.name === "NotAllowedError" || err?.name === "AbortError") {
+          return { ok: true, cancelled: true };
+        }
+        return { ok: false, cancelled: false, error: err?.message || "浏览器屏幕捕获失败" };
+      } finally {
+        if (stream) {
+          for (const track of stream.getTracks()) {
+            try {
+              track.stop();
+            } catch {}
+          }
+        }
+      }
+    }
+
     async function runScreenshotFlow(overrides = {}) {
       if (captureBusy) return;
       const prefs = { ...currentPrefs, ...overrides };
       setCaptureBusy(true);
       try {
-        const res = await postJson("/plugins/dsh-screenshot/capture", {
-          hideWindow: Boolean(prefs.hideWindowByDefault),
-          copyToClipboard: !prefs.autoAnnotate && Boolean(prefs.copyToClipboard),
-          playSound: Boolean(prefs.playSound),
-        });
+        let res = null;
+        try {
+          res = await postJson("/plugins/dsh-screenshot/capture", {
+            hideWindow: Boolean(prefs.hideWindowByDefault),
+            copyToClipboard: !prefs.autoAnnotate && Boolean(prefs.copyToClipboard),
+            playSound: Boolean(prefs.playSound),
+          });
+        } catch (err) {
+          if (err?.data?.fallbackBrowser) {
+            res = await captureViaBrowserDisplayMedia();
+          } else {
+            throw err;
+          }
+        }
 
         if (!res || res.cancelled) {
           return;
