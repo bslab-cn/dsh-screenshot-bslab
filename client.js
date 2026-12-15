@@ -753,6 +753,49 @@ window.__ModuleLoader__.load({
         return;
       }
 
+      if (item.type === "highlighter") {
+        if (!item.points || item.points.length < 2) return;
+        ctx.save();
+        ctx.globalAlpha = 0.34;
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = Math.max(12, (item.lineWidth || 5) * 3.4 * scale);
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.beginPath();
+        ctx.moveTo(item.points[0].x * scale, item.points[0].y * scale);
+        for (let i = 1; i < item.points.length; i += 1) {
+          ctx.lineTo(item.points[i].x * scale, item.points[i].y * scale);
+        }
+        ctx.stroke();
+        ctx.restore();
+        return;
+      }
+
+      if (item.type === "step") {
+        const radius = Math.max(11, (12 + (item.lineWidth || 5) * 0.9) * scale);
+        const cx = item.x * scale;
+        const cy = item.y * scale;
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.38)";
+        ctx.shadowBlur = Math.max(4, 6 * scale);
+        ctx.shadowOffsetY = Math.max(1, 2 * scale);
+        ctx.fillStyle = item.color;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        ctx.lineWidth = Math.max(1.8, 2.2 * scale);
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        ctx.fillStyle = item.color === "#ffffff" ? "#111827" : "#ffffff";
+        ctx.font = `700 ${Math.round(radius * 1.15)}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(String(item.num ?? 1), cx, cy + scale * 0.5);
+        ctx.restore();
+        return;
+      }
+
       if (item.type === "mosaic") {
         const scaledPoints = (item.points || []).map((p) => ({ x: p.x * scale, y: p.y * scale }));
         const blockSize = Math.max(8, Math.round((item.blockSize || 12) * scale));
@@ -793,9 +836,41 @@ window.__ModuleLoader__.load({
         let color = PALETTE[0].value;
         let strokeWidth = STROKE_SIZES[1].value;
         let items = [];
+        let redoStack = [];
         let draft = null;
         let drawing = false;
         let activeTextInput = null;
+
+        function nextStepNumber() {
+          let max = 0;
+          for (const it of items) {
+            if (it.type === "step" && typeof it.num === "number" && it.num > max) {
+              max = it.num;
+            }
+          }
+          return max + 1;
+        }
+
+        function pushItem(it) {
+          items.push(it);
+          redoStack = [];
+        }
+
+        function doUndo() {
+          commitActiveText();
+          if (items.length === 0) return;
+          redoStack.push(items.pop());
+          redrawDisplay();
+          syncToolbarState();
+        }
+
+        function doRedo() {
+          commitActiveText();
+          if (redoStack.length === 0) return;
+          items.push(redoStack.pop());
+          redrawDisplay();
+          syncToolbarState();
+        }
 
         const img = new Image();
         img.src = captureResult.dataUrl;
@@ -813,7 +888,7 @@ window.__ModuleLoader__.load({
         const infoLeft = document.createElement("span");
         infoLeft.textContent = `截图预览 · ${captureResult.width} × ${captureResult.height}`;
         const infoRight = document.createElement("span");
-        infoRight.textContent = "回车插入输入框 · ⌘Z 撤销 · Esc 取消";
+        infoRight.textContent = "1-7 切工具 · ⌘Z 撤销 · ⌘⇧Z 重做 · ⌘C 复制 · 回车插入 · Esc 取消";
         topbar.append(infoLeft, infoRight);
 
         const stage = document.createElement("div");
@@ -842,7 +917,7 @@ window.__ModuleLoader__.load({
           if (!activeTextInput) return;
           const val = activeTextInput.input.value.trim();
           if (val) {
-            items.push({
+            pushItem({
               type: "text",
               x: activeTextInput.x,
               y: activeTextInput.y,
@@ -931,12 +1006,26 @@ window.__ModuleLoader__.load({
             return;
           }
 
+          if (tool === "step") {
+            pushItem({
+              type: "step",
+              x: pt.x,
+              y: pt.y,
+              num: nextStepNumber(),
+              color,
+              lineWidth: strokeWidth,
+            });
+            redrawDisplay();
+            syncToolbarState();
+            return;
+          }
+
           drawing = true;
           canvas.setPointerCapture?.(evt.pointerId);
           if (tool === "rect" || tool === "arrow") {
             draft = { type: tool, x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: strokeWidth };
-          } else if (tool === "pen") {
-            draft = { type: "pen", points: [pt], color, lineWidth: strokeWidth };
+          } else if (tool === "pen" || tool === "highlighter") {
+            draft = { type: tool, points: [pt], color, lineWidth: strokeWidth };
           } else if (tool === "mosaic") {
             draft = {
               type: "mosaic",
@@ -954,7 +1043,7 @@ window.__ModuleLoader__.load({
           if (draft.type === "rect" || draft.type === "arrow") {
             draft.x2 = pt.x;
             draft.y2 = pt.y;
-          } else if (draft.type === "pen" || draft.type === "mosaic") {
+          } else if (draft.type === "pen" || draft.type === "highlighter" || draft.type === "mosaic") {
             draft.points.push(pt);
           }
           redrawDisplay();
@@ -968,7 +1057,7 @@ window.__ModuleLoader__.load({
               ? Math.hypot(draft.x2 - draft.x1, draft.y2 - draft.y1) >= 4
               : (draft.points?.length || 0) >= 2;
           if (keep) {
-            items.push(draft);
+            pushItem(draft);
           }
           draft = null;
           redrawDisplay();
@@ -979,16 +1068,19 @@ window.__ModuleLoader__.load({
         canvas.addEventListener("pointercancel", finishStroke);
 
         const toolDefs = [
-          { id: "rect", label: "矩形" },
-          { id: "arrow", label: "箭头" },
-          { id: "pen", label: "画笔" },
-          { id: "mosaic", label: "马赛克" },
-          { id: "text", label: "文字" },
+          { id: "rect", label: "矩形", key: "1" },
+          { id: "arrow", label: "箭头", key: "2" },
+          { id: "step", label: "①序号", key: "3" },
+          { id: "pen", label: "画笔", key: "4" },
+          { id: "highlighter", label: "荧光", key: "5" },
+          { id: "mosaic", label: "马赛克", key: "6" },
+          { id: "text", label: "文字", key: "7" },
         ];
         const toolButtons = new Map();
         const swatchButtons = new Map();
         const sizeButtons = new Map();
         let undoBtn = null;
+        let redoBtn = null;
         let clearBtn = null;
 
         function syncToolbarState() {
@@ -1002,6 +1094,7 @@ window.__ModuleLoader__.load({
             btn.classList.toggle("active", strokeWidth === val);
           }
           if (undoBtn) undoBtn.disabled = items.length === 0;
+          if (redoBtn) redoBtn.disabled = redoStack.length === 0;
           if (clearBtn) clearBtn.disabled = items.length === 0;
         }
 
@@ -1011,6 +1104,7 @@ window.__ModuleLoader__.load({
           const btn = document.createElement("button");
           btn.type = "button";
           btn.className = "dsh-ss-tool-btn";
+          btn.title = `${def.label}（快捷键 ${def.key}）`;
           btn.textContent = def.label;
           btn.addEventListener("click", () => {
             commitActiveText();
@@ -1064,15 +1158,16 @@ window.__ModuleLoader__.load({
         undoBtn = document.createElement("button");
         undoBtn.type = "button";
         undoBtn.className = "dsh-ss-tool-btn";
+        undoBtn.title = "撤销（⌘Z）";
         undoBtn.textContent = "撤销";
-        undoBtn.addEventListener("click", () => {
-          commitActiveText();
-          if (items.length > 0) {
-            items.pop();
-            redrawDisplay();
-            syncToolbarState();
-          }
-        });
+        undoBtn.addEventListener("click", doUndo);
+
+        redoBtn = document.createElement("button");
+        redoBtn.type = "button";
+        redoBtn.className = "dsh-ss-tool-btn";
+        redoBtn.title = "重做（⌘⇧Z）";
+        redoBtn.textContent = "重做";
+        redoBtn.addEventListener("click", doRedo);
 
         clearBtn = document.createElement("button");
         clearBtn.type = "button";
@@ -1080,14 +1175,18 @@ window.__ModuleLoader__.load({
         clearBtn.textContent = "清空";
         clearBtn.addEventListener("click", () => {
           commitActiveText();
-          items = [];
-          redrawDisplay();
-          syncToolbarState();
+          if (items.length > 0) {
+            redoStack = [...items].reverse();
+            items = [];
+            redrawDisplay();
+            syncToolbarState();
+          }
         });
 
         const copyBtn = document.createElement("button");
         copyBtn.type = "button";
         copyBtn.className = "dsh-ss-secondary";
+        copyBtn.title = "仅复制到剪贴板（⌘C）";
         copyBtn.textContent = "仅复制";
         copyBtn.addEventListener("click", () => {
           const finalUrl = exportFullResDataUrl();
@@ -1109,7 +1208,7 @@ window.__ModuleLoader__.load({
           cleanup({ action: "attach", dataUrl: finalUrl });
         });
 
-        gActions.append(undoBtn, clearBtn, copyBtn, cancelBtn, doneBtn);
+        gActions.append(undoBtn, redoBtn, clearBtn, copyBtn, cancelBtn, doneBtn);
         toolbar.append(gTools, div1, gColors, gSizes, div2, gActions);
         syncToolbarState();
 
@@ -1128,12 +1227,33 @@ window.__ModuleLoader__.load({
             cleanup({ action: "attach", dataUrl: finalUrl });
             return;
           }
-          if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === "z") {
+          const lowerKey = evt.key.toLowerCase();
+          if ((evt.metaKey || evt.ctrlKey) && lowerKey === "c") {
             evt.preventDefault();
             evt.stopPropagation();
-            if (items.length > 0) {
-              items.pop();
-              redrawDisplay();
+            const finalUrl = exportFullResDataUrl();
+            cleanup({ action: "copy", dataUrl: finalUrl });
+            return;
+          }
+          if ((evt.metaKey || evt.ctrlKey) && lowerKey === "z") {
+            evt.preventDefault();
+            evt.stopPropagation();
+            if (evt.shiftKey) doRedo();
+            else doUndo();
+            return;
+          }
+          if ((evt.metaKey || evt.ctrlKey) && lowerKey === "y") {
+            evt.preventDefault();
+            evt.stopPropagation();
+            doRedo();
+            return;
+          }
+          if (!evt.metaKey && !evt.ctrlKey && !evt.altKey) {
+            const matched = toolDefs.find((d) => d.key === evt.key);
+            if (matched) {
+              evt.preventDefault();
+              evt.stopPropagation();
+              tool = matched.id;
               syncToolbarState();
             }
           }
