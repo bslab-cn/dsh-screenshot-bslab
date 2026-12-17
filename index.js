@@ -373,8 +373,13 @@ function checkDshConnectionRejection(connection, req) {
   }
   if (typeof connection.admit === "function") {
     const res = connection.admit(req);
-    if (res && typeof res === "object" && res.ok === false) {
-      return typeof res.status === "number" ? res.status : 403;
+    if (res && typeof res === "object") {
+      if ("rejection" in res && res.rejection !== undefined) {
+        return typeof res.rejection === "number" ? res.rejection : 403;
+      }
+      if (res.ok === false) {
+        return typeof res.status === "number" ? res.status : 403;
+      }
     }
     if (res === false) return 403;
     return undefined;
