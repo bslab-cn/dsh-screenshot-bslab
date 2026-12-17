@@ -1,4 +1,4 @@
-# dsh-screenshot
+# dsh-screenshot-bslab
 
 DeepSeek Harness（DSH）微信风格一键截图与标注插件（零外部运行时依赖）。
 

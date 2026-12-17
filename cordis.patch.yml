@@ -1,7 +1,7 @@
-# dsh-screenshot v0.1 bundle patch
+# dsh-screenshot-bslab bundle patch
 - insert:
     - id: screenshot
-      name: "dsh-screenshot"
+      name: "dsh-screenshot-bslab"
       config:
         enabled: true
         hideWindowByDefault: false

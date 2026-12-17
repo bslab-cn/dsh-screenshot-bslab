@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, unl
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const name = "dsh-screenshot";
+export const name = "dsh-screenshot-bslab";
 export const inject = [];
 
 export const DEFAULT_CONFIG = Object.freeze({

@@ -211,7 +211,7 @@ test("mountScreenshotRoutes enforces connection guard and serves health endpoint
   assert.equal(okRes.status, 200);
   const parsed = JSON.parse(okRes.body);
   assert.equal(parsed.ok, true);
-  assert.equal(parsed.plugin, "dsh-screenshot");
+  assert.equal(parsed.plugin, "dsh-screenshot-bslab");
 
   // Cleanup
   disposeFn?.();
@@ -232,7 +232,7 @@ test("client module loads via window.__ModuleLoader__ and registers conversation
   };
   vm.runInNewContext(code, { window: fakeWindow, globalThis: fakeWindow, console });
   assert.ok(loadedDef, "should call window.__ModuleLoader__.load");
-  assert.equal(loadedDef.id, "dsh-screenshot");
+  assert.equal(loadedDef.id, "dsh-screenshot-bslab");
 
   const fakeReact = {
     createElement: () => null,
@@ -241,7 +241,7 @@ test("client module loads via window.__ModuleLoader__ and registers conversation
     useEffect: () => {},
   };
   const mod = loadedDef.factory((id) => (id === "react" ? fakeReact : null));
-  assert.equal(mod.name, "dsh-screenshot");
+  assert.equal(mod.name, "dsh-screenshot-bslab");
   assert.deepEqual(Array.from(mod.inject), ["slots"]);
   assert.equal(typeof mod.apply, "function");
   assert.equal(typeof mod.attachImageToComposer, "function");

@@ -1,14 +1,24 @@
 {
-  "name": "dsh-screenshot",
+  "name": "dsh-screenshot-bslab",
   "version": "0.2.0",
   "description": "DeepSeek Harness (DSH) 微信风格一键截图与标注插件：输入框快捷按钮与快捷键、智能隐藏窗口截屏、Retina高清标注浮层（矩形/箭头/①②③序号/画笔/荧光笔/马赛克/文字/二次裁剪/重做）、剪贴板标注、内存历史与跨平台兜底。",
+  "author": "BSLab <https://bslab.cn>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bslab-cn/dsh-screenshot-bslab.git"
+  },
+  "homepage": "https://bslab.cn",
+  "bugs": {
+    "url": "https://github.com/bslab-cn/dsh-screenshot-bslab/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
     "screenshot",
     "annotation",
-    "productivity"
+    "productivity",
+    "bslab"
   ],
   "type": "module",
   "license": "MIT",

@@ -1,4 +1,4 @@
-# dsh-screenshot
+# dsh-screenshot-bslab
 
 WeChat-style one-click screenshot & annotation plugin for DeepSeek Harness (DSH), with zero external runtime dependencies.
 

@@ -1,11 +1,11 @@
 window.__ModuleLoader__.load({
-  id: "dsh-screenshot",
+  id: "dsh-screenshot-bslab",
   factory: (require) => {
     var module = { exports: {} };
     var exports = module.exports;
     Object.defineProperty(exports, Symbol.toStringTag, { value: "Module" });
 
-    const name = "dsh-screenshot";
+    const name = "dsh-screenshot-bslab";
     const inject = ["slots"];
 
     const STORAGE_KEY = "dsh-screenshot:prefs:v1";
