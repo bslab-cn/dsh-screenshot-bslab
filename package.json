@@ -1,7 +1,7 @@
 {
   "name": "dsh-screenshot-bslab",
   "version": "0.2.0",
-  "description": "DeepSeek Harness (DSH) 微信风格一键截图与标注插件：输入框快捷按钮与快捷键、智能隐藏窗口截屏、Retina高清标注浮层（矩形/箭头/①②③序号/画笔/荧光笔/马赛克/文字/二次裁剪/重做）、剪贴板标注、内存历史与跨平台兜底。",
+  "description": "DSH 微信风格一键截图与高清标注神器（BSLab）：Option+A 秒截即发、智能隐藏窗口、Retina 标注浮层（红框/箭头/①②③序号/画笔/荧光笔/马赛克打码/文字/二次裁剪）、剪贴板标注、纯内存历史与跨平台兜底，全面兼容 DSH 0.3.0。 | WeChat-style Instant Screenshot, Markup & Annotation Tool for DeepSeek Harness (DSH): Snip, Redact/Mosaic, Numbered Callouts, Crop, Clipboard Annotate & Auto-Attach to Composer.",
   "author": "BSLab <https://bslab.cn>",
   "repository": {
     "type": "git",
@@ -15,13 +15,41 @@
     "deepseek-harness",
     "dsh",
     "dsh-plugin",
+    "bslab",
     "screenshot",
+    "screen-capture",
+    "snip",
+    "snipaste",
+    "capture",
     "annotation",
+    "annotate",
+    "markup",
+    "mosaic",
+    "blur",
+    "redact",
+    "crop",
+    "clipboard",
+    "image-paste",
+    "wechat-screenshot",
     "productivity",
-    "bslab"
+    "macos",
+    "截图",
+    "一键截图",
+    "微信截图",
+    "截图标注",
+    "截图工具",
+    "马赛克",
+    "打码",
+    "标注",
+    "画笔",
+    "二次裁剪",
+    "剪贴板",
+    "看图提问",
+    "效率工具"
   ],
   "type": "module",
   "license": "MIT",
+  "icon": "./assets/icon.svg",
   "main": "./index.js",
   "exports": {
     ".": {
@@ -30,12 +58,15 @@
     },
     "./client": "./client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./icon": "./assets/icon.svg",
+    "./icon.svg": "./assets/icon.svg"
   },
   "files": [
     "index.js",
     "client.js",
     "cordis.patch.yml",
+    "assets/icon.svg",
     "README.md",
     "README.en.md",
     "LICENSE"

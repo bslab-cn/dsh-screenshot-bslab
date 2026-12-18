@@ -1,22 +1,40 @@
-# dsh-screenshot-bslab
+# DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab`)
 
-WeChat-style one-click screenshot & annotation plugin for DeepSeek Harness (DSH), with zero external runtime dependencies.
+> [简体中文](./README.md) | **English**
 
-## Features
+Bring a **WeChat / Snipaste-grade screenshot and annotation workflow** directly into **DeepSeek Harness (DSH)** (by BSLab, zero runtime dependencies, full **DSH 0.2.x / 0.3.0+** support).
 
-- **Composer Quick Button & Shortcut**: Adds a scissors button + options menu to the chat composer, plus an in-app `Option + A` (`⌥A`) shortcut.
-- **Smart Window Hide**: Optionally hides the DSH window before capturing and restores focus automatically after capture or cancellation.
-- **Retina HiDPI Annotation Overlay**:
-  - 8 built-in tools: `1` Rectangle, `2` Arrow, `3` Auto-increment Step Badges (`①②③`), `4` Pen, `5` Highlighter, `6` Pixel Mosaic, `7` Text, `8` Lossless Crop.
-  - Full keyboard workflow: `⌘Z` Undo, `⌘⇧Z` Redo, `⌘C` Copy, `Enter` Attach to Composer, `Esc` Cancel.
-  - Instant-attach toggle to skip annotation when speed matters.
-- **Clipboard Annotation & In-Memory History**: Annotate any image already in your clipboard, or re-insert/re-annotate the last 6 captures stored strictly in memory.
-- **Security & Cross-Platform**:
-  - Protected by DSH connection admission and strict local-origin CSRF guards; temporary PNGs live inside `0700` private directories and are purged immediately.
-  - Native macOS (`screencapture`) and Linux tool auto-detection, with seamless browser `getDisplayMedia` fallback on Windows or remote Web sessions.
+Stop switching apps just to show an error or UI bug to AI: press **`Option + A`** inside DSH → drag to snip → mark with boxes, arrows, numbered badges (①②③), or privacy mosaic → press **`Enter`** to drop it straight into the composer.
 
-## Test
+---
+
+## Key Features
+
+1. **One-Click Composer Button & `Option + A` Shortcut**
+   - Mounts a native scissors button + quick menu right inside the chat composer, with optional **Auto-Hide DSH Window** before capture and automatic restore afterward.
+2. **Retina Markup Overlay (8 Built-In Tools)**
+   - Press `1`–`8` to switch instantly: `1` Rectangle, `2` Arrow, `3` Auto-Numbered Callouts (①②③), `4` Freehand Pen, `5` Highlighter, `6` Privacy Mosaic / Redaction, `7` Text, `8` Lossless Re-Crop.
+   - Includes 6 palette colors, 3 stroke widths, `⌘Z` undo, `⌘⇧Z` redo, `⌘C` copy-only, `Enter` attach to composer, and an optional **No-Overlay Direct Paste** mode.
+3. **Annotate Clipboard Images**
+   - Pull any image already in your system clipboard straight into the markup overlay before sending.
+4. **In-Memory Recent History (Zero Disk Residue)**
+   - Keeps the last 6 captures in memory only (never persisted to disk) for instant re-attach or re-editing.
+5. **Security & Cross-Platform Support**
+   - Protected by DSH `0.3.0` peer auth pass-through + same-origin CSRF guard; temporary captures use private `0700` directories and are deleted immediately after read.
+   - Native capture on **macOS** (`screencapture`) and **Linux** (`gnome-screenshot` / `xfce4-screenshooter` / `scrot`), with automatic browser `getDisplayMedia` fallback on **Windows** and remote web sessions.
+
+---
+
+## Installation
+
+Search **`dsh-screenshot-bslab`** (or keywords: `screenshot`, `snip`, `annotation`, `markup`, `mosaic`, `clipboard`) in the DeepSeek Harness Plugin Market and click Install.
+
+## Local Testing
 
 ```bash
 npm test
 ```
+
+## License
+
+MIT License © BSLab
