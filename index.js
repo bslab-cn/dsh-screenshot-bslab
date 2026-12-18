@@ -276,6 +276,7 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
 
   const execImpl = deps.execImpl ?? execFileAsync;
   const sleepImpl = deps.sleepImpl ?? sleep;
+  const nowImpl = deps.nowImpl ?? Date.now;
   const hideWindow = Boolean(options.hideWindow) && driver.supportsHideWindow;
   const copyToClipboard = Boolean(options.copyToClipboard);
   const playSound = Boolean(options.playSound);
@@ -296,28 +297,57 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       driver.backend === "macos-screencapture"
         ? buildScreencaptureArgs(tmpPath, { playSound })
         : driver.argsFor(tmpPath);
+    const startedAt = nowImpl();
+    let captureErr = null;
     try {
       await execImpl(driver.cmd, args, { timeout: CAPTURE_TIMEOUT_MS });
     } catch (err) {
-      if (!existsSync(tmpPath)) {
-        const stderrText = String(err?.stderr || "").toLowerCase();
-        if (
-          stderrText.includes("could not create image") ||
-          stderrText.includes("permission") ||
-          stderrText.includes("not permitted")
-        ) {
-          return {
-            ok: false,
-            cancelled: false,
-            error: "截屏权限不足，请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中允许 DeepSeek Harness 截屏",
-          };
-        }
-        return { ok: true, cancelled: true };
-      }
+      captureErr = err;
     }
+    const elapsedMs = Math.max(0, nowImpl() - startedAt);
 
     if (!existsSync(tmpPath)) {
-      return { ok: true, cancelled: true };
+      const stderrRaw = String(captureErr?.stderr || "").trim();
+      const stderrText = stderrRaw.toLowerCase();
+      const errCode = captureErr?.code ?? null;
+      const diag = { elapsedMs, code: errCode, stderr: stderrRaw.slice(0, 240) };
+
+      if (
+        stderrText.includes("could not create image") ||
+        stderrText.includes("permission") ||
+        stderrText.includes("not permitted") ||
+        stderrText.includes("not authorized") ||
+        stderrText.includes("screen capture")
+      ) {
+        return {
+          ok: false,
+          cancelled: false,
+          diag,
+          error:
+            "截屏权限不足（DSH 升级后 macOS 常需重新授权）：请在「系统设置 → 隐私与安全性 → 录屏与系统录音」里先关闭再重新开启 DeepSeek Harness",
+        };
+      }
+
+      if (stderrRaw) {
+        return {
+          ok: false,
+          cancelled: false,
+          diag,
+          error: `系统截图失败（${stderrRaw.slice(0, 120)}）`,
+        };
+      }
+
+      if (elapsedMs < 350 && !deps.allowInstantCancel) {
+        return {
+          ok: false,
+          cancelled: false,
+          diag,
+          error:
+            "系统截图器异常秒退（常见原因：DSH 升级后 macOS「录屏与系统录音」权限失效，请先取消勾选再重新勾选 DeepSeek Harness 并重启）",
+        };
+      }
+
+      return { ok: true, cancelled: true, diag };
     }
 
     try {
@@ -406,16 +436,19 @@ export function isAllowedLocalOrigin(req) {
 }
 
 export function guardDshRouteHandler(connection, handler) {
-  return (req, res) => {
-    const rejection = checkDshConnectionRejection(connection, req);
-    if (rejection !== undefined) {
-      res.writeHead(rejection, {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Content-Type-Options": "nosniff",
-        "Cache-Control": "no-store",
-      });
-      res.end(rejection === 401 ? "unauthorized" : "forbidden");
-      return;
+  return (req, res, peer) => {
+    const preAdmitted = Boolean(peer && typeof peer === "object" && !peer.signal?.aborted);
+    if (!preAdmitted) {
+      const rejection = checkDshConnectionRejection(connection, req);
+      if (rejection !== undefined) {
+        res.writeHead(rejection, {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "no-store",
+        });
+        res.end(rejection === 401 ? "unauthorized" : "forbidden");
+        return;
+      }
     }
     if (req?.method !== "GET" && !isAllowedLocalOrigin(req)) {
       res.writeHead(403, {
@@ -426,7 +459,7 @@ export function guardDshRouteHandler(connection, handler) {
       res.end("forbidden: cross-origin screenshot request blocked");
       return;
     }
-    return handler(req, res);
+    return handler(req, res, peer);
   };
 }
 
@@ -507,6 +540,11 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
   globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = true;
 
   let captureInFlight = false;
+  const recentDiag = [];
+  const pushDiag = (entry) => {
+    recentDiag.unshift({ at: new Date().toISOString(), ...entry });
+    if (recentDiag.length > 5) recentDiag.length = 5;
+  };
 
   const routes = [
     {
@@ -527,6 +565,7 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           nativeCapture: driver.native,
           busy: captureInFlight,
           config,
+          recentDiag,
         });
       }),
     },
@@ -550,8 +589,15 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
             copyToClipboard: typeof body.copyToClipboard === "boolean" ? body.copyToClipboard : false,
             playSound: typeof body.playSound === "boolean" ? body.playSound : config.playSound,
           });
+          pushDiag({
+            ok: Boolean(result.ok),
+            cancelled: Boolean(result.cancelled),
+            error: result.error || null,
+            diag: result.diag || null,
+          });
           sendJson(res, result.ok ? 200 : 500, result);
         } catch (err) {
+          pushDiag({ ok: false, cancelled: false, error: err?.message || "截图请求失败" });
           sendJson(res, 400, { ok: false, error: err?.message || "截图请求失败" });
         } finally {
           captureInFlight = false;

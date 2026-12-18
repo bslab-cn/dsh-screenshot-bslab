@@ -16,6 +16,7 @@ import {
   readPngFromClipboard,
   detectCaptureBackend,
   isAllowedLocalOrigin,
+  guardDshRouteHandler,
   captureInteractiveScreenshot,
   mountScreenshotRoutes,
 } from "./index.js";
@@ -114,6 +115,12 @@ test("captureInteractiveScreenshot handles success, hide/restore window, and tem
 
 test("captureInteractiveScreenshot treats Esc cancellation cleanly without error", async () => {
   const tmpPath = join(tmpdir(), `dsh-ss-test-cancel-${Date.now()}.png`);
+  let tick = 1000;
+  const nowImpl = () => {
+    const v = tick;
+    tick += 650;
+    return v;
+  };
   const execImpl = async (cmd) => {
     if (cmd === "/usr/sbin/screencapture") {
       const err = new Error("Command failed");
@@ -126,9 +133,55 @@ test("captureInteractiveScreenshot treats Esc cancellation cleanly without error
 
   const res = await captureInteractiveScreenshot(
     { hideWindow: false },
-    { platform: "darwin", tmpPath, execImpl, sleepImpl: async () => {} },
+    { platform: "darwin", tmpPath, execImpl, sleepImpl: async () => {}, nowImpl },
   );
-  assert.deepEqual(res, { ok: true, cancelled: true });
+  assert.equal(res.ok, true);
+  assert.equal(res.cancelled, true);
+});
+
+test("captureInteractiveScreenshot surfaces instant exit instead of silently cancelling", async () => {
+  const tmpPath = join(tmpdir(), `dsh-ss-test-instant-${Date.now()}.png`);
+  const execImpl = async (cmd) => {
+    if (cmd === "/usr/sbin/screencapture") {
+      const err = new Error("Command failed");
+      err.code = 1;
+      err.stderr = "";
+      throw err;
+    }
+    return { stdout: "", stderr: "" };
+  };
+
+  const res = await captureInteractiveScreenshot(
+    { hideWindow: false },
+    { platform: "darwin", tmpPath, execImpl, sleepImpl: async () => {}, nowImpl: () => 1000 },
+  );
+  assert.equal(res.ok, false);
+  assert.equal(res.cancelled, false);
+  assert.match(res.error, /异常秒退|录屏/);
+});
+
+test("guardDshRouteHandler trusts DSH 0.3.0 pre-admitted live peer", () => {
+  let called = false;
+  const connection = {
+    admit() {
+      return { rejection: 401 };
+    },
+  };
+  const guarded = guardDshRouteHandler(connection, (_req, res) => {
+    called = true;
+    res.writeHead(200, {});
+    res.end("ok");
+  });
+  let status = 0;
+  const res = {
+    writeHead(s) {
+      status = s;
+    },
+    end() {},
+  };
+  guarded({ method: "GET", headers: {} }, res, { principal: { kind: "owner" }, signal: { aborted: false } });
+  assert.equal(called, true);
+  assert.equal(status, 200);
 });
 
 test("captureInteractiveScreenshot reports permission denied clearly", async () => {
