@@ -541,6 +541,42 @@ const MAX_HISTORY_ITEMS = 6;
     }
 
     let toastTimer = null;
+    let captureGeneration = 0;
+    const getActiveSessionKey = (origin = null) => {
+      const directId = origin?.getAttribute?.("data-session-id");
+      if (directId) return String(directId);
+      const host = origin?.closest?.("[data-composer-card], [data-composer-dock], [data-composer], [data-session-id], [data-conversation-id]");
+      const localId = host?.getAttribute("data-session-id") || host?.getAttribute("data-conversation-id") || host?.getAttribute("data-session");
+      if (localId) return String(localId);
+      try {
+        const url = new URL(window.location.href);
+        const fromUrl = url.searchParams.get("sessionId") || url.searchParams.get("session") || url.pathname.match(/(?:session|thread)\/([^/]+)/)?.[1];
+        if (fromUrl) return String(fromUrl);
+      } catch {}
+      return String(document.querySelector("main [data-active-session-id], [data-current-session-id]")?.getAttribute("data-active-session-id") || document.querySelector("[data-current-session-id]")?.getAttribute("data-current-session-id") || "");
+    };
+    function getUrlSessionKey() {
+      try {
+        const url = new URL(window.location.href);
+        return String(url.searchParams.get("sessionId") || url.searchParams.get("session") || url.pathname.match(/(?:session|thread)\/([^/]+)/)?.[1] || "");
+      } catch { return ""; }
+    }
+
+    function createCaptureContext(originElement = null) {
+      const originCard = originElement?.closest?.("[data-composer-card], [data-composer-dock], [data-composer]");
+      return {
+        generation: ++captureGeneration,
+        originElement,
+        originCard,
+        originSessionId: String(originElement?.getAttribute?.("data-session-id") || ""),
+        routeSessionKey: getUrlSessionKey(),
+        sessionKey: String(originElement?.getAttribute?.("data-session-id") || getActiveSessionKey(originElement)),
+        composer: findComposerTarget(originCard || document),
+        clipboardWritten: false,
+        disposed: false,
+      };
+    }
+
     function showToast(message, isError = false) {
       if (typeof document === "undefined") return;
       ensureStyles();
@@ -583,19 +619,22 @@ const MAX_HISTORY_ITEMS = 6;
       return true;
     }
 
-    function findComposerTarget() {
-      if (typeof document === "undefined") return null;
+    function findComposerTarget(root = document) {
+      if (typeof document === "undefined" || !root?.querySelectorAll) return null;
       const selectors = [
         'textarea[data-testid*="composer"]',
         "[data-composer] textarea",
         '[data-composer] [role="textbox"][contenteditable="true"]',
         "[data-composer-input]",
-        '[role="textbox"][contenteditable="true"]',
-        '[contenteditable="true"]',
-        "textarea",
+        '[data-composer-card] [contenteditable="true"]',
+        '[data-composer-dock] [contenteditable="true"]',
+        '[data-composer-card] textarea',
+        '[data-composer-dock] textarea',
+        '[class*="composer"] [contenteditable="true"]',
+        '[class*="Composer"] [contenteditable="true"]',
       ];
       for (const sel of selectors) {
-        const list = Array.from(document.querySelectorAll(sel)).filter((el) => {
+        const list = Array.from(root.querySelectorAll(sel)).filter((el) => {
           if (el.closest?.(`#${MODAL_ROOT_ID}`)) return false;
           return isVisibleElement(el);
         });
@@ -611,14 +650,9 @@ const MAX_HISTORY_ITEMS = 6;
       if (typeof document === "undefined") return null;
       const scopes = [];
       if (composerEl) {
-        const form = composerEl.closest?.("form, [data-composer], section, footer");
+        const form = composerEl.closest?.("[data-composer-card], [data-composer-dock], [data-composer], form");
         if (form) scopes.push(form);
-        if (composerEl.parentElement?.parentElement) {
-          scopes.push(composerEl.parentElement.parentElement);
-        }
       }
-      scopes.push(document);
-
       for (const root of scopes) {
         const inputs = Array.from(root.querySelectorAll('input[type="file"]')).filter((inp) => {
           if (inp.disabled) return false;
@@ -632,7 +666,8 @@ const MAX_HISTORY_ITEMS = 6;
 
     function countComposerImageThumbs(composerEl) {
       if (typeof document === "undefined") return 0;
-      const root = composerEl?.closest?.("[data-composer], form, section, footer") || document;
+      const root = composerEl?.closest?.("[data-composer-card], [data-composer-dock], [data-composer], form") || composerEl;
+      if (!root) return 0;
       return root.querySelectorAll('img[src^="blob:"], img[src^="data:image/"]').length;
     }
 
@@ -643,7 +678,7 @@ const MAX_HISTORY_ITEMS = 6;
      *      or DOM thumbnail count delta before attempting any fallback.
      *   3. Last resort: synthetic DragEvent("drop") onto composer container.
      */
-    function attachImageToComposer(dataUrl, filename = "dsh-screenshot.png") {
+    function attachImageToComposer(dataUrl, filename = "dsh-screenshot.png", composerOverride = null) {
       if (typeof document === "undefined" || typeof DataTransfer === "undefined") {
         return { ok: false, method: "none" };
       }
@@ -654,7 +689,8 @@ const MAX_HISTORY_ITEMS = 6;
         return { ok: false, method: "none" };
       }
 
-      const target = findComposerTarget();
+      const target = composerOverride?.isConnected ? composerOverride : findComposerTarget();
+      if (!target || !target.closest?.("[data-composer-card], [data-composer-dock], [data-composer], form")) return { ok: false, method: "none" };
 
       // Priority 1: Composer-scoped <input type="file"> (most reliable, zero double-attach risk)
       const fileInput = findComposerFileInput(target);
@@ -1583,13 +1619,23 @@ const MAX_HISTORY_ITEMS = 6;
       }
     }
 
-    async function finalizeAndDeliverImage(res, prefs, rawDataUrl) {
+    async function finalizeAndDeliverImage(res, prefs, rawDataUrl, captureContext = null) {
+      const valid = () => !captureContext || (
+        !captureContext.disposed
+        && captureContext.generation === captureGeneration
+        && (!captureContext.originElement || captureContext.originElement.isConnected)
+        && (!captureContext.originSessionId || captureContext.originElement?.getAttribute("data-session-id") === captureContext.originSessionId)
+        && captureContext.routeSessionKey === getUrlSessionKey()
+        && captureContext.sessionKey === getActiveSessionKey(captureContext.originElement)
+        && (!captureContext.composer || (captureContext.composer.isConnected && isVisibleElement(captureContext.composer) && findComposerTarget(captureContext.originCard || document) === captureContext.composer))
+      );
+      if (!valid()) return;
       let finalDataUrl = res.dataUrl;
       let finalW = res.width || 0;
       let finalH = res.height || 0;
       if (prefs.autoAnnotate) {
         const modalRes = await openAnnotationModal(res);
-        if (!modalRes || modalRes.action === "cancel") {
+        if (!valid() || !modalRes || modalRes.action === "cancel") {
           return;
         }
         finalDataUrl = modalRes.dataUrl || res.dataUrl;
@@ -1604,11 +1650,13 @@ const MAX_HISTORY_ITEMS = 6;
             height: finalH,
           });
           const copied = await copyDataUrlToSystemClipboard(finalDataUrl);
+          if (!valid()) return;
           showToast(copied ? "已将标注截图复制到系统剪贴板" : "复制剪贴板失败，请重试", !copied);
           return;
         }
         if (prefs.copyToClipboard) {
-          void copyDataUrlToSystemClipboard(finalDataUrl);
+          captureContext.clipboardWritten = await copyDataUrlToSystemClipboard(finalDataUrl);
+          if (!valid()) return;
         }
       }
 
@@ -1620,56 +1668,20 @@ const MAX_HISTORY_ITEMS = 6;
         height: finalH,
       });
 
-      const attached = attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png");
+      const attached = captureContext && !captureContext.composer
+        ? { ok: false, method: "no-origin-composer" }
+        : attachImageToComposer(finalDataUrl, res.filename || "dsh-screenshot.png", captureContext?.composer || null);
       if (attached.ok) {
         showToast("截图已插入输入框，按回车即可发送");
       } else {
-        const copied = prefs.copyToClipboard ? true : await copyDataUrlToSystemClipboard(finalDataUrl);
+        const copied = captureContext?.clipboardWritten === true || Boolean(res.clipboardWritten) || await copyDataUrlToSystemClipboard(finalDataUrl);
+        if (!valid()) return;
         showToast(
           copied
             ? "未找到输入框附件入口，已复制到剪贴板，请按 ⌘V 粘贴"
             : "插入输入框失败，请重试",
           !copied,
         );
-      }
-    }
-
-    async function runClipboardAnnotateFlow() {
-      if (captureBusy) return;
-      setCaptureBusy(true);
-      try {
-        let imgRes = null;
-        try {
-          imgRes = await postJson("/plugins/dsh-screenshot/clipboard-read", {});
-        } catch {
-          // Fallback to browser Clipboard API
-          if (navigator.clipboard?.read) {
-            const items = await navigator.clipboard.read();
-            for (const item of items) {
-              const pngType = item.types.find((t) => t === "image/png" || t.startsWith("image/"));
-              if (pngType) {
-                const blob = await item.getType(pngType);
-                const dataUrl = await new Promise((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onload = () => resolve(String(reader.result || ""));
-                  reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
-                  reader.readAsDataURL(blob);
-                });
-                imgRes = { ok: true, dataUrl, filename: "dsh-clipboard.png", width: 0, height: 0 };
-                break;
-              }
-            }
-          }
-        }
-        if (!imgRes?.ok || !imgRes?.dataUrl) {
-          showToast("系统剪贴板里没有图片，请先复制或截一张图", true);
-          return;
-        }
-        await finalizeAndDeliverImage(imgRes, { ...currentPrefs, autoAnnotate: true }, imgRes.dataUrl);
-      } catch (err) {
-        showToast(err?.message || "读取剪贴板图片失败", true);
-      } finally {
-        setCaptureBusy(false);
       }
     }
 
@@ -1731,43 +1743,91 @@ const MAX_HISTORY_ITEMS = 6;
       }
     }
 
+
     async function runScreenshotFlow(overrides = {}) {
       if (captureBusy) return;
       const prefs = { ...currentPrefs, ...overrides };
+      const originElement = overrides.originElement?.isConnected ? overrides.originElement : document.activeElement;
+      const captureContext = createCaptureContext(originElement);
       setCaptureBusy(true);
       try {
-        let res = null;
+        let result;
         try {
-          res = await postJson("/plugins/dsh-screenshot/capture", {
+          result = await postJson("/plugins/dsh-screenshot/capture", {
             hideWindow: Boolean(prefs.hideWindowByDefault),
             copyToClipboard: !prefs.autoAnnotate && Boolean(prefs.copyToClipboard),
             playSound: Boolean(prefs.playSound),
           });
         } catch (err) {
-          if (err?.data?.fallbackBrowser) {
-            res = await captureViaBrowserDisplayMedia();
-          } else {
-            throw err;
+          if (err?.data?.fallbackBrowser) result = await captureViaBrowserDisplayMedia();
+          else throw err;
+        }
+        if (captureContext.generation !== captureGeneration || captureContext.sessionKey !== getActiveSessionKey(originElement)) return;
+        if (!result || result.cancelled) return;
+        if (!result.ok || !result.dataUrl) {
+          showToast(result?.error || "截图失败，请重试", true);
+          return;
+        }
+        captureContext.clipboardWritten = Boolean(result.clipboardWritten);
+        await finalizeAndDeliverImage(result, prefs, result.dataUrl, captureContext);
+      } catch (err) {
+        if (captureContext.generation === captureGeneration && captureContext.sessionKey === getActiveSessionKey(originElement)) {
+          showToast(err?.message || "截图调用失败，请检查权限或重试", true);
+        }
+      } finally {
+        if (captureContext.generation === captureGeneration) setCaptureBusy(false);
+      }
+    }
+
+    async function runClipboardAnnotateFlow(originElement = null) {
+      if (captureBusy) return;
+      const context = createCaptureContext(originElement);
+      const valid = () => context.generation === captureGeneration
+        && (!context.originElement || context.originElement.isConnected)
+        && (!context.originSessionId || context.originElement?.getAttribute("data-session-id") === context.originSessionId)
+        && context.routeSessionKey === getUrlSessionKey()
+        && context.sessionKey === getActiveSessionKey(originElement)
+        && (!context.composer || (context.composer.isConnected && isVisibleElement(context.composer) && findComposerTarget(context.originCard || document) === context.composer));
+      setCaptureBusy(true);
+      try {
+        let imgRes = null;
+        try {
+          imgRes = await postJson("/plugins/dsh-screenshot/clipboard-read", {});
+        } catch {
+          if (navigator.clipboard?.read) {
+            const items = await navigator.clipboard.read();
+            for (const item of items) {
+              const pngType = item.types.find((type) => type === "image/png" || type.startsWith("image/"));
+              if (pngType) {
+                const blob = await item.getType(pngType);
+                const dataUrl = await new Promise((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => resolve(String(reader.result || ""));
+                  reader.onerror = () => reject(new Error("读取剪贴板图片失败"));
+                  reader.readAsDataURL(blob);
+                });
+                imgRes = { ok: true, dataUrl, filename: "dsh-clipboard.png", width: 0, height: 0 };
+                break;
+              }
+            }
           }
         }
-
-        if (!res || res.cancelled) {
+        if (!valid()) return;
+        if (!imgRes?.ok || !imgRes?.dataUrl) {
+          showToast("系统剪贴板里没有图片，请先复制或截一张图", true);
           return;
         }
-        if (!res.ok || !res.dataUrl) {
-          showToast(res?.error || "截图失败，请重试", true);
-          return;
-        }
-
-        await finalizeAndDeliverImage(res, prefs, res.dataUrl);
+        await finalizeAndDeliverImage(imgRes, { ...currentPrefs, autoAnnotate: true }, imgRes.dataUrl, context);
       } catch (err) {
-        showToast(err?.message || "截图调用失败，请检查权限或重试", true);
+        if (valid()) showToast(err?.message || "读取剪贴板图片失败", true);
       } finally {
-        setCaptureBusy(false);
+        if (context.generation === captureGeneration) setCaptureBusy(false);
       }
     }
 
     function createComposerScreenshotButton(React) {
+      let ReactDOM = null;
+      try { ReactDOM = require("react-dom"); } catch {}
       const h = React.createElement;
 
       function ScissorsIcon() {
@@ -1810,12 +1870,24 @@ const MAX_HISTORY_ITEMS = 6;
         );
       }
 
-      return function DshScreenshotComposerControl() {
+      return function DshScreenshotComposerControl(props = {}) {
         const [prefs, setPrefs] = React.useState(() => currentPrefs);
         const [busy, setBusy] = React.useState(() => captureBusy);
         const [history, setHistory] = React.useState(() => [...recentHistory]);
         const [open, setOpen] = React.useState(false);
+        const [menuPosition, setMenuPosition] = React.useState({ left: 8, top: 8 });
         const wrapRef = React.useRef(null);
+        const caretRef = React.useRef(null);
+        const menuRef = React.useRef(null);
+        const sessionIdRef = React.useRef(props.sessionId || "");
+        React.useEffect(() => {
+          const nextSessionId = props.sessionId || "";
+          if (sessionIdRef.current && sessionIdRef.current !== nextSessionId) {
+            captureGeneration += 1;
+            setCaptureBusy(false);
+          }
+          sessionIdRef.current = nextSessionId;
+        }, [props.sessionId]);
 
         React.useEffect(() => {
           ensureStyles();
@@ -1831,10 +1903,11 @@ const MAX_HISTORY_ITEMS = 6;
 
         React.useEffect(() => {
           if (!open) return undefined;
+          const rect = caretRef.current?.getBoundingClientRect?.();
+          if (rect) setMenuPosition({ left: Math.max(8, Math.min(rect.right - 240, window.innerWidth - 264)), top: Math.max(8, rect.top - 8) });
           const onDocClick = (evt) => {
-            if (wrapRef.current && !wrapRef.current.contains(evt.target)) {
-              setOpen(false);
-            }
+            if (wrapRef.current?.contains(evt.target) || menuRef.current?.contains(evt.target)) return;
+            setOpen(false);
           };
           document.addEventListener("mousedown", onDocClick, true);
           return () => document.removeEventListener("mousedown", onDocClick, true);
@@ -1852,11 +1925,12 @@ const MAX_HISTORY_ITEMS = 6;
             {
               type: "button",
               className: `dsh-ss-btn${busy ? " dsh-ss-pulse" : ""}`,
+              "data-session-id": props.sessionId || "",
               title: tooltip,
               disabled: busy,
               onClick: () => {
                 setOpen(false);
-                void runScreenshotFlow();
+                void runScreenshotFlow({ originElement: wrapRef.current?.querySelector(".dsh-ss-btn"), sessionId: props.sessionId });
               },
             },
             h(ScissorsIcon, null),
@@ -1866,16 +1940,17 @@ const MAX_HISTORY_ITEMS = 6;
             {
               type: "button",
               className: "dsh-ss-caret",
+              ref: caretRef,
               title: "截图选项",
               "aria-expanded": open ? "true" : "false",
-              onClick: () => setOpen((v) => !v),
+              onClick: () => setOpen((value) => !value),
             },
             h(CaretIcon, null),
           ),
-          open
-            ? h(
+          open && ReactDOM?.createPortal
+            ? ReactDOM.createPortal(h(
                 "div",
-                { className: "dsh-ss-menu", role: "menu" },
+                { className: "dsh-ss-menu", role: "menu", ref: menuRef, style: { position: "fixed", left: `${menuPosition.left}px`, top: `${menuPosition.top}px`, transform: "translateY(-100%)", bottom: "auto", right: "auto", display: "flex", flexDirection: "column", gap: "2px", boxSizing: "border-box", width: "240px", minHeight: "120px", height: "auto", maxWidth: "calc(100vw - 16px)", maxHeight: "min(70vh, 520px)", overflowY: "auto", padding: "6px", background: "rgba(28, 30, 36, 0.96)", color: "#f3f4f6", border: "1px solid rgba(255,255,255,0.16)", borderRadius: "12px", boxShadow: "0 12px 32px rgba(0,0,0,0.34)", zIndex: "2147483000" } },
                 h(
                   "button",
                   {
@@ -1883,7 +1958,7 @@ const MAX_HISTORY_ITEMS = 6;
                     className: "dsh-ss-menu-item",
                     onClick: () => {
                       setOpen(false);
-                      void runScreenshotFlow({ hideWindowByDefault: false });
+                      void runScreenshotFlow({ hideWindowByDefault: false, originElement: wrapRef.current?.querySelector(".dsh-ss-btn"), sessionId: props.sessionId });
                     },
                   },
                   h("span", null, "直接框选截图"),
@@ -1896,7 +1971,7 @@ const MAX_HISTORY_ITEMS = 6;
                     className: "dsh-ss-menu-item",
                     onClick: () => {
                       setOpen(false);
-                      void runScreenshotFlow({ hideWindowByDefault: true });
+                      void runScreenshotFlow({ hideWindowByDefault: true, originElement: wrapRef.current?.querySelector(".dsh-ss-btn"), sessionId: props.sessionId });
                     },
                   },
                   h("span", null, "隐藏 DSH 窗口后截图"),
@@ -1908,7 +1983,7 @@ const MAX_HISTORY_ITEMS = 6;
                     className: "dsh-ss-menu-item",
                     onClick: () => {
                       setOpen(false);
-                      void runClipboardAnnotateFlow();
+                      void runClipboardAnnotateFlow(wrapRef.current?.querySelector(".dsh-ss-btn"));
                     },
                   },
                   h("span", null, "标注剪贴板图片"),
@@ -2004,7 +2079,7 @@ const MAX_HISTORY_ITEMS = 6;
                                 title: "点击直接插入输入框",
                                 onClick: () => {
                                   setOpen(false);
-                                  const attached = attachImageToComposer(item.dataUrl, item.filename);
+                                  const attached = attachImageToComposer(item.dataUrl, item.filename, wrapRef.current?.querySelector(".dsh-ss-btn"));
                                   showToast(
                                     attached.ok
                                       ? "已从历史重新插入输入框"
@@ -2044,7 +2119,7 @@ const MAX_HISTORY_ITEMS = 6;
                       ),
                     )
                   : null,
-              )
+              ), document.body)
             : null,
         );
       };
@@ -2105,11 +2180,17 @@ const MAX_HISTORY_ITEMS = 6;
         });
 
         return () => {
+          captureGeneration += 1;
           if (toastTimer) {
             clearTimeout(toastTimer);
             toastTimer = null;
           }
           clearHistory();
+          if (typeof document !== "undefined") {
+            document.getElementById(MODAL_ROOT_ID)?.remove();
+            document.getElementById(TOAST_ROOT_ID)?.remove();
+            document.getElementById(STYLE_ID)?.remove();
+          }
           for (const fn of disposers) {
             try {
               fn();

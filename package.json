@@ -1,6 +1,6 @@
 {
   "name": "dsh-screenshot-bslab",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH 微信风格一键截图与高清标注神器（BSLab）：Option+A 秒截即发、智能隐藏窗口、Retina 标注浮层（红框/箭头/①②③序号/画笔/荧光笔/马赛克打码/文字/二次裁剪）、剪贴板标注、纯内存历史与跨平台兜底，全面兼容 DSH 0.3.0。 | WeChat-style Instant Screenshot, Markup & Annotation Tool for DeepSeek Harness (DSH): Snip, Redact/Mosaic, Numbered Callouts, Crop, Clipboard Annotate & Auto-Attach to Composer.",
   "author": "BSLab <https://bslab.cn>",
   "repository": {
