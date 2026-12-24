@@ -1,4 +1,4 @@
-# DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab`)
+# DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab` v0.2.2)
 
 > [简体中文](./README.md) | **English**
 
@@ -27,7 +27,24 @@ Stop switching apps just to show an error or UI bug to AI: press **`Option + A`*
 
 ## Installation
 
-Search **`dsh-screenshot-bslab`** (or keywords: `screenshot`, `snip`, `annotation`, `markup`, `mosaic`, `clipboard`) in the DeepSeek Harness Plugin Market and click Install.
+```bash
+dsh plugin add dsh-screenshot-bslab
+```
+
+Or search **`dsh-screenshot-bslab`** (or keywords: `screenshot`, `snip`, `annotation`, `markup`, `mosaic`, `clipboard`) in the DeepSeek Harness Plugin Market and click Install.
+
+## Changelog
+
+### v0.2.2
+- Scoped screenshot delivery strictly to the initiating target session to prevent cross-session mis-insertion when async captures finish.
+- Improved async UI cleanup and teardown for the capture/annotation overlay.
+
+### v0.2.1
+- Added vector icon, bilingual marketplace metadata, and search keywords.
+- Added DSH `0.3.0` peer auth pass-through, `connection.admit` rejection object compatibility, and explicit reporting when macOS `screencapture` exits unexpectedly.
+
+### v0.2.0
+- Released as `dsh-screenshot-bslab` with the 8-tool Retina markup overlay, lossless re-crop, clipboard annotation, in-memory history, CSRF guard, `0700` temp dirs, and cross-platform browser fallback.
 
 ## Local Testing
 
@@ -37,4 +54,4 @@ npm test
 
 ## License
 
-MIT License © BSLab
+MIT License · BSLab ([GitHub](https://github.com/bslab-cn/dsh-screenshot-bslab))

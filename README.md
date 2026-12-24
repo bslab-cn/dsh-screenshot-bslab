@@ -1,4 +1,4 @@
-# DSH 微信风格一键截图与高清标注神器（`dsh-screenshot-bslab`）
+# DSH 微信风格一键截图与高清标注神器（`dsh-screenshot-bslab` v0.2.2）
 
 > **简体中文** | [English](./README.en.md)
 
@@ -61,10 +61,32 @@
 
 ## 安装与使用
 
+### 命令行安装
+```bash
+dsh plugin add dsh-screenshot-bslab
+```
+
 ### 在 DSH 插件市场安装（推荐）
 在 DeepSeek Harness 插件市场搜索 **`dsh-screenshot-bslab`** 或关键词 **截图 / 微信截图 / 截图标注 / 马赛克 / screenshot**，点击安装并启用即可。
 
 > **macOS 提示**：首次使用或在 DSH 大版本升级重签后，如提示录屏权限不足，前往「系统设置 → 隐私与安全性 → 录屏与系统录音」开启（或先关再开）`DeepSeek Harness` 并重启即可。
+
+---
+
+## 更新日志
+
+### v0.2.2
+- 限制截图投递至当前目标会话，避免异步完成时跨会话误插入。
+- 完善异步截图与标注界面的清理回收，减少卸载或取消后的残留状态。
+
+### v0.2.1
+- 补齐矢量图标、中英文市场介绍与热搜关键词。
+- 透传 DSH `0.3.0` peer 鉴权并兼容 `connection.admit` 拒绝对象格式；拦截 macOS `screencapture` 异常秒退静默吞错。
+
+### v0.2.0
+- 正式以 `dsh-screenshot-bslab` 发布，集成 Retina 标注浮层（8 大工具）、原图无损二次裁剪、剪贴板标注、纯内存最近历史、CSRF 防护、`0700` 私有临时目录与跨平台浏览器捕获兜底。
+
+---
 
 ### 本地自测
 ```bash
@@ -73,4 +95,4 @@ npm test
 
 ## 开源协议
 
-MIT License © BSLab
+MIT License · BSLab（[GitHub](https://github.com/bslab-cn/dsh-screenshot-bslab)）
