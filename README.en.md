@@ -1,4 +1,4 @@
-# DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab` v0.2.2)
+# DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab` v0.2.3)
 
 > [简体中文](./README.md) | **English**
 
@@ -34,6 +34,10 @@ dsh plugin add dsh-screenshot-bslab
 Or search **`dsh-screenshot-bslab`** (or keywords: `screenshot`, `snip`, `annotation`, `markup`, `mosaic`, `clipboard`) in the DeepSeek Harness Plugin Market and click Install.
 
 ## Changelog
+
+### v0.2.3
+- Added automatic `TIFF` / `JPEG` macOS clipboard fallback conversion to PNG via `sips`, and reused captured screenshot files directly when copying to clipboard with async file I/O.
+- Isolated route registration per `webServer` via `WeakSet` and guaranteed host window visibility restoration if unloaded mid-capture.
 
 ### v0.2.2
 - Scoped screenshot delivery strictly to the initiating target session to prevent cross-session mis-insertion when async captures finish.

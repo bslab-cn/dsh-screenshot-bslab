@@ -1,4 +1,4 @@
-# DSH 微信风格一键截图与高清标注神器（`dsh-screenshot-bslab` v0.2.2）
+# DSH 微信风格一键截图与高清标注神器（`dsh-screenshot-bslab` v0.2.3）
 
 > **简体中文** | [English](./README.en.md)
 
@@ -74,6 +74,10 @@ dsh plugin add dsh-screenshot-bslab
 ---
 
 ## 更新日志
+
+### v0.2.3
+- 支持读取微信、预览与浏览器复制的 `TIFF` / `JPEG` 剪贴板图像并自动调用 `sips` 转为 PNG，消除非 PNG 剪贴板误报。
+- 截屏启用复制剪贴板时直接复用原始截屏临时文件并全面改用异步文件读写；按 `webServer` 实例隔离路由挂载，卸载时自动恢复隐藏窗口。
 
 ### v0.2.2
 - 限制截图投递至当前目标会话，避免异步完成时跨会话误插入。
