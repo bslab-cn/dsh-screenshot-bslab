@@ -1,6 +1,8 @@
 # DSH Instant Screenshot & Retina Markup Tool (`dsh-screenshot-bslab` v0.2.3)
 
-> [简体中文](./README.md) | **English**
+> [简体中文](./README.md) | **English** | Website: [bslab.cn](https://bslab.cn)
+>
+> **v0.2.3 Highlights**: Automatically converts `TIFF` and `JPEG` macOS clipboard images to PNG via `sips` for instant markup, reuses captured temp files directly with async file I/O when copying to clipboard, and restores hidden host windows on unload.
 
 Bring a **WeChat / Snipaste-grade screenshot and annotation workflow** directly into **DeepSeek Harness (DSH)** (by BSLab, zero runtime dependencies, full **DSH 0.2.x / 0.3.0+** support).
 

@@ -1,6 +1,8 @@
 # DSH 微信风格一键截图与高清标注神器（`dsh-screenshot-bslab` v0.2.3）
 
-> **简体中文** | [English](./README.en.md)
+> **简体中文** | [English](./README.en.md) | 官网：[bslab.cn](https://bslab.cn)
+>
+> **v0.2.3 更新亮点**：支持读取微信、预览与浏览器复制的 `TIFF` / `JPEG` 剪贴板图像并自动经 `sips` 转 PNG 标注；截屏写剪贴板直接复用原始临时文件并改用异步 I/O，卸载时自动恢复隐藏的宿主窗口。
 
 给 **DeepSeek Harness（DSH）** 装上**比微信截图更顺手的一键截图标注工作流**（BSLab 出品，零外部运行时依赖，全面兼容 **DSH 0.2.x / 0.3.0+**）。
 
