@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, unlinkSync } from "node:fs";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -150,8 +151,47 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-export async function setDshWindowVisible(visible, execImpl = execFileAsync) {
-  if (process.platform !== "darwin") return false;
+function escapeAppleScriptString(str) {
+  return String(str).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function buildClipboardReadScript(filePath, appleClass) {
+  const escapedPath = escapeAppleScriptString(filePath);
+  return [
+    `set outFile to POSIX file "${escapedPath}"`,
+    "try",
+    `  set imgData to the clipboard as «class ${appleClass}»`,
+    "  set refNum to open for access outFile with write permission",
+    "  set eof of refNum to 0",
+    "  write imgData to refNum",
+    "  close access refNum",
+    "on error errMsg",
+    "  try",
+    "    close access outFile",
+    "  end try",
+    "  error errMsg",
+    "end try",
+  ].join("\n");
+}
+
+async function readClipboardPngResponse(filePath) {
+  if (!existsSync(filePath)) return null;
+  const buf = await readFile(filePath);
+  const { width, height } = parsePngDimensions(buf);
+  if (width <= 0 || height <= 0) return { invalid: true };
+  return {
+    ok: true,
+    filename: buildScreenshotFilename(),
+    mimeType: "image/png",
+    width,
+    height,
+    bytes: buf.length,
+    dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
+  };
+}
+
+export async function setDshWindowVisible(visible, execImpl = execFileAsync, platform = process.platform) {
+  if (platform !== "darwin") return false;
   const script = visible
     ? 'tell application "DeepSeek Harness" to activate'
     : 'tell application "System Events" to if exists process "DeepSeek Harness" then set visible of process "DeepSeek Harness" to false';
@@ -169,40 +209,64 @@ export async function readPngFromClipboard(execImpl = execFileAsync, platform = 
   }
   const tmp = createPrivateTempFile("dsh-ss-clipread-", ".png");
   try {
-    const escapedPath = tmp.filePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const script = [
-      `set outFile to POSIX file "${escapedPath}"`,
-      "try",
-      "  set imgData to the clipboard as «class PNGf»",
-      "  set refNum to open for access outFile with write permission",
-      "  set eof of refNum to 0",
-      "  write imgData to refNum",
-      "  close access refNum",
-      "on error errMsg",
-      "  try",
-      "    close access outFile",
-      "  end try",
-      "  error errMsg",
-      "end try",
-    ].join("\n");
-    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
-    if (!existsSync(tmp.filePath)) {
-      return { ok: false, error: "系统剪贴板里当前没有 PNG 图片" };
+    let sawRawImage = false;
+    let conversionFailed = false;
+
+    // 优先直出 PNGf；若不存在则依次回退 TIFF / JPEG 并通过内置 sips 转码为 PNG
+    try {
+      const pngScript = buildClipboardReadScript(tmp.filePath, "PNGf");
+      await execImpl("/usr/bin/osascript", ["-e", pngScript], { timeout: 8000 });
+      const direct = await readClipboardPngResponse(tmp.filePath);
+      if (direct?.ok) return direct;
+      if (direct?.invalid) {
+        return { ok: false, error: "剪贴板图片格式无效" };
+      }
+    } catch {
+      // 继续尝试 TIFF / JPEG 回退路径
     }
-    const buf = readFileSync(tmp.filePath);
-    const { width, height } = parsePngDimensions(buf);
-    if (width <= 0 || height <= 0) {
+
+    const fallbackFormats = [
+      { appleClass: "TIFF", ext: ".tiff" },
+      { appleClass: "JPEG", ext: ".jpg" },
+    ];
+    for (const fmt of fallbackFormats) {
+      const rawTmp = createPrivateTempFile("dsh-ss-clipraw-", fmt.ext);
+      try {
+        const script = buildClipboardReadScript(rawTmp.filePath, fmt.appleClass);
+        await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
+        if (!existsSync(rawTmp.filePath)) continue;
+        const rawStat = await stat(rawTmp.filePath);
+        if (!rawStat.isFile() || rawStat.size <= 0) continue;
+        sawRawImage = true;
+        try {
+          await execImpl(
+            "/usr/bin/sips",
+            ["-s", "format", "png", rawTmp.filePath, "--out", tmp.filePath],
+            { timeout: 10_000 },
+          );
+        } catch {
+          conversionFailed = true;
+          continue;
+        }
+        const converted = await readClipboardPngResponse(tmp.filePath);
+        if (converted?.ok) return converted;
+        if (converted?.invalid) {
+          conversionFailed = true;
+        }
+      } catch {
+        // 当前格式在剪贴板中不存在，继续尝试下一格式
+      } finally {
+        rawTmp.cleanup();
+      }
+    }
+
+    if (conversionFailed) {
+      return { ok: false, error: "剪贴板图片转换为 PNG 失败，请重试" };
+    }
+    if (sawRawImage) {
       return { ok: false, error: "剪贴板图片格式无效" };
     }
-    return {
-      ok: true,
-      filename: buildScreenshotFilename(),
-      mimeType: "image/png",
-      width,
-      height,
-      bytes: buf.length,
-      dataUrl: `data:image/png;base64,${buf.toString("base64")}`,
-    };
+    return { ok: false, error: "系统剪贴板里当前没有图片，请先复制或截一张图" };
   } catch {
     return { ok: false, error: "系统剪贴板里当前没有图片，请先复制或截一张图" };
   } finally {
@@ -210,8 +274,25 @@ export async function readPngFromClipboard(execImpl = execFileAsync, platform = 
   }
 }
 
-export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAsync) {
-  if (process.platform !== "darwin") {
+export async function writePngFileToClipboard(filePath, execImpl = execFileAsync, platform = process.platform) {
+  if (platform !== "darwin") {
+    return { ok: false, error: "当前仅支持 macOS 系统剪贴板写入" };
+  }
+  if (typeof filePath !== "string" || !filePath) {
+    return { ok: false, error: "无效的 PNG 文件路径" };
+  }
+  try {
+    const escapedPath = escapeAppleScriptString(filePath);
+    const script = `set the clipboard to (read (POSIX file "${escapedPath}") as «class PNGf»)`;
+    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err?.message || "写入系统剪贴板失败" };
+  }
+}
+
+export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAsync, platform = process.platform) {
+  if (platform !== "darwin") {
     return { ok: false, error: "当前仅支持 macOS 系统剪贴板写入" };
   }
   if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length < 24) {
@@ -219,11 +300,8 @@ export async function writePngBufferToClipboard(pngBuffer, execImpl = execFileAs
   }
   const tmp = createPrivateTempFile("dsh-ss-clip-", ".png");
   try {
-    writeFileSync(tmp.filePath, pngBuffer, { mode: 0o600 });
-    const escapedPath = tmp.filePath.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-    const script = `set the clipboard to (read (POSIX file "${escapedPath}") as «class PNGf»)`;
-    await execImpl("/usr/bin/osascript", ["-e", script], { timeout: 8000 });
-    return { ok: true };
+    await writeFile(tmp.filePath, pngBuffer, { mode: 0o600 });
+    return await writePngFileToClipboard(tmp.filePath, execImpl, platform);
   } catch (err) {
     return { ok: false, error: err?.message || "写入系统剪贴板失败" };
   } finally {
@@ -277,6 +355,7 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
   const execImpl = deps.execImpl ?? execFileAsync;
   const sleepImpl = deps.sleepImpl ?? sleep;
   const nowImpl = deps.nowImpl ?? Date.now;
+  const signal = deps.signal;
   const hideWindow = Boolean(options.hideWindow) && driver.supportsHideWindow;
   const copyToClipboard = Boolean(options.copyToClipboard);
   const playSound = Boolean(options.playSound);
@@ -287,9 +366,21 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
   let hidWindow = false;
   try {
     if (hideWindow) {
-      hidWindow = await setDshWindowVisible(false, execImpl);
+      if (signal?.aborted) {
+        return { ok: false, cancelled: true, error: "截图已中止" };
+      }
+      hidWindow = await setDshWindowVisible(false, execImpl, platform);
       if (hidWindow) {
+        try {
+          deps.onWindowHidden?.(true);
+        } catch {}
+        if (signal?.aborted) {
+          return { ok: false, cancelled: true, error: "截图已中止" };
+        }
         await sleepImpl(HIDE_WINDOW_DELAY_MS);
+        if (signal?.aborted) {
+          return { ok: false, cancelled: true, error: "截图已中止" };
+        }
       }
     }
 
@@ -300,9 +391,15 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
     const startedAt = nowImpl();
     let captureErr = null;
     try {
-      await execImpl(driver.cmd, args, { timeout: CAPTURE_TIMEOUT_MS });
+      const execOpts = signal
+        ? { timeout: CAPTURE_TIMEOUT_MS, signal }
+        : { timeout: CAPTURE_TIMEOUT_MS };
+      await execImpl(driver.cmd, args, execOpts);
     } catch (err) {
       captureErr = err;
+    }
+    if (signal?.aborted) {
+      return { ok: false, cancelled: true, error: "截图已中止" };
     }
     const elapsedMs = Math.max(0, nowImpl() - startedAt);
 
@@ -354,20 +451,25 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       chmodSync(tmpPath, 0o600);
     } catch {}
 
-    const st = statSync(tmpPath);
+    const st = await stat(tmpPath);
     if (!st.isFile() || st.size <= 0) {
       return { ok: true, cancelled: true };
     }
 
-    const buf = readFileSync(tmpPath);
+    const buf = await readFile(tmpPath);
     const { width, height } = parsePngDimensions(buf);
     if (width <= 0 || height <= 0) {
       return { ok: false, cancelled: false, error: "截图文件格式异常，请重试" };
     }
 
+    if (signal?.aborted) {
+      return { ok: false, cancelled: true, error: "截图已中止" };
+    }
+
     let clipboardWritten = false;
     if (copyToClipboard) {
-      const clipRes = await writePngBufferToClipboard(buf, execImpl);
+      // 直接复用已落盘且校验通过的 tmpPath，省去二次创建临时文件写盘
+      const clipRes = await writePngFileToClipboard(tmpPath, execImpl, platform);
       clipboardWritten = Boolean(clipRes.ok);
     }
 
@@ -391,7 +493,14 @@ export async function captureInteractiveScreenshot(options = {}, deps = {}) {
       } catch {}
     }
     if (hidWindow) {
-      await setDshWindowVisible(true, execImpl);
+      const handledByHost = Boolean(deps.shouldSkipRestore?.());
+      hidWindow = false;
+      try {
+        deps.onWindowHidden?.(false);
+      } catch {}
+      if (!handledByHost) {
+        await setDshWindowVisible(true, execImpl, platform);
+      }
     }
   }
 }
@@ -533,13 +642,34 @@ function safeCtxGet(scope, key) {
   }
 }
 
-export function mountScreenshotRoutes(scope, webServer, connection, config) {
+const mountedServers = new WeakSet();
+
+export function mountScreenshotRoutes(scope, webServer, connection, config, routeDeps = {}) {
   if (!webServer || typeof webServer.register !== "function") return false;
   if (!hasDshConnectionGate(connection)) return false;
-  if (globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__) return true;
-  globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = true;
+  if (mountedServers.has(webServer)) return true;
+  mountedServers.add(webServer);
 
+  const captureFn = routeDeps.captureImpl ?? captureInteractiveScreenshot;
+  const setWindowVisibleFn = routeDeps.setDshWindowVisible ?? setDshWindowVisible;
+
+  let disposed = false;
   let captureInFlight = false;
+  let activeHidWindow = false;
+  let restoreTriggered = false;
+  let activeCaptureAbort = null;
+  let windowRestorePromise = null;
+
+  const restoreWindowOnDispose = () => {
+    if (restoreTriggered || !activeHidWindow) return windowRestorePromise;
+    restoreTriggered = true;
+    activeHidWindow = false;
+    windowRestorePromise = Promise.resolve()
+      .then(() => setWindowVisibleFn(true, routeDeps.execImpl, routeDeps.platform ?? process.platform))
+      .catch(() => false);
+    return windowRestorePromise;
+  };
+
   const recentDiag = [];
   const pushDiag = (entry) => {
     recentDiag.unshift({ at: new Date().toISOString(), ...entry });
@@ -577,18 +707,39 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           sendJson(res, 405, { ok: false, error: "Method Not Allowed" });
           return;
         }
+        if (disposed) {
+          sendJson(res, 503, { ok: false, cancelled: true, error: "插件已卸载" });
+          return;
+        }
         if (captureInFlight) {
           sendJson(res, 409, { ok: false, busy: true, error: "已有截图正在进行中，请先完成或按 Esc 取消" });
           return;
         }
         captureInFlight = true;
+        restoreTriggered = false;
+        const abortCtrl = typeof AbortController === "function" ? new AbortController() : null;
+        activeCaptureAbort = abortCtrl;
         try {
           const body = await readJsonBody(req, 16 * 1024);
-          const result = await captureInteractiveScreenshot({
-            hideWindow: typeof body.hideWindow === "boolean" ? body.hideWindow : config.hideWindowByDefault,
-            copyToClipboard: typeof body.copyToClipboard === "boolean" ? body.copyToClipboard : false,
-            playSound: typeof body.playSound === "boolean" ? body.playSound : config.playSound,
-          });
+          if (disposed) return;
+          const result = await captureFn(
+            {
+              hideWindow: typeof body.hideWindow === "boolean" ? body.hideWindow : config.hideWindowByDefault,
+              copyToClipboard: typeof body.copyToClipboard === "boolean" ? body.copyToClipboard : false,
+              playSound: typeof body.playSound === "boolean" ? body.playSound : config.playSound,
+            },
+            {
+              ...routeDeps,
+              signal: abortCtrl?.signal,
+              onWindowHidden(hidden) {
+                activeHidWindow = Boolean(hidden);
+              },
+              shouldSkipRestore() {
+                return restoreTriggered;
+              },
+            },
+          );
+          if (disposed || abortCtrl?.signal?.aborted) return;
           pushDiag({
             ok: Boolean(result.ok),
             cancelled: Boolean(result.cancelled),
@@ -597,9 +748,13 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
           });
           sendJson(res, result.ok ? 200 : 500, result);
         } catch (err) {
+          if (disposed || abortCtrl?.signal?.aborted) return;
           pushDiag({ ok: false, cancelled: false, error: err?.message || "截图请求失败" });
           sendJson(res, 400, { ok: false, error: err?.message || "截图请求失败" });
         } finally {
+          if (activeCaptureAbort === abortCtrl) {
+            activeCaptureAbort = null;
+          }
           captureInFlight = false;
         }
       }),
@@ -645,9 +800,27 @@ export function mountScreenshotRoutes(scope, webServer, connection, config) {
   ];
 
   const registerAll = () => {
-    const disposers = routes.map((route) => webServer.register(route));
+    const disposers = [];
+    try {
+      for (const route of routes) {
+        disposers.push(webServer.register(route));
+      }
+    } catch (err) {
+      mountedServers.delete(webServer);
+      for (const dispose of disposers) {
+        try {
+          if (typeof dispose === "function") dispose();
+          else dispose?.dispose?.();
+        } catch {}
+      }
+      throw err;
+    }
     return () => {
-      globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
+      if (disposed) return;
+      disposed = true;
+      activeCaptureAbort?.abort();
+      restoreWindowOnDispose();
+      mountedServers.delete(webServer);
       for (const dispose of disposers) {
         try {
           if (typeof dispose === "function") dispose();

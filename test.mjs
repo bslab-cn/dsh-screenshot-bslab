@@ -14,6 +14,7 @@ import {
   buildScreenshotFilename,
   createPrivateTempFile,
   readPngFromClipboard,
+  writePngFileToClipboard,
   detectCaptureBackend,
   isAllowedLocalOrigin,
   guardDshRouteHandler,
@@ -103,12 +104,14 @@ test("captureInteractiveScreenshot handles success, hide/restore window, and tem
   assert.equal(res.dataUrl, `data:image/png;base64,${TINY_PNG_BASE64}`);
   assert.equal(existsSync(tmpPath), false, "temporary PNG should be cleaned up");
 
-  // Expect: hide osascript -> screencapture -> clipboard osascript -> restore osascript
+  // Expect: hide osascript -> screencapture -> clipboard osascript (reusing tmpPath) -> restore osascript
   assert.equal(calls[0][0], "/usr/bin/osascript");
   assert.match(calls[0][1][1], /set visible of process "DeepSeek Harness" to false/);
   assert.equal(calls[1][0], "/usr/sbin/screencapture");
   assert.equal(calls[2][0], "/usr/bin/osascript");
   assert.match(calls[2][1][1], /set the clipboard/);
+  assert.ok(calls[2][1][1].includes(tmpPath), "copyToClipboard should reuse tmpPath directly without second temp file");
+  assert.equal(calls[2][1][1].includes("dsh-ss-clip-"), false);
   assert.equal(calls[3][0], "/usr/bin/osascript");
   assert.match(calls[3][1][1], /activate/);
 });
@@ -204,7 +207,6 @@ test("captureInteractiveScreenshot reports permission denied clearly", async () 
 });
 
 test("mountScreenshotRoutes enforces connection guard and serves health endpoint", () => {
-  globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
   const registered = new Map();
   const webServer = {
     register(route) {
@@ -387,7 +389,6 @@ test("parsePngDimensions rejects oversized malformed PNG dimensions", () => {
 });
 
 test("POST capture route blocks cross-site origin even when connection allows request", () => {
-  globalThis.__DSH_SCREENSHOT_ROUTES_MOUNTED__ = false;
   const registered = new Map();
   const webServer = {
     register(route) {
@@ -417,4 +418,256 @@ test("POST capture route blocks cross-site origin even when connection allows re
   assert.equal(res.status, 403);
   assert.match(res.body, /cross-origin/);
   disposeFn?.();
+});
+
+test("readPngFromClipboard falls back to TIFF and JPEG via sips and cleans up temp files", async () => {
+  // 1. 无 PNGf，命中 TIFF，自动调用 sips 转 PNG 并清理临时文件
+  const tiffSeenPaths = [];
+  const tiffCalls = [];
+  const tiffExec = async (cmd, args) => {
+    tiffCalls.push([cmd, args]);
+    if (cmd === "/usr/bin/osascript") {
+      const script = String(args[1] || "");
+      if (script.includes("«class PNGf»")) {
+        throw new Error("Can't make clipboard into type PNGf");
+      }
+      if (script.includes("«class TIFF»")) {
+        const match = script.match(/POSIX file "([^"]+)"/);
+        assert.ok(match);
+        tiffSeenPaths.push(match[1]);
+        writeFileSync(match[1], Buffer.from("fake-tiff-data"));
+        return { stdout: "", stderr: "" };
+      }
+    }
+    if (cmd === "/usr/bin/sips") {
+      assert.deepEqual(args.slice(0, 3), ["-s", "format", "png"]);
+      assert.equal(args[4], "--out");
+      tiffSeenPaths.push(args[5]);
+      writeFileSync(args[5], TINY_PNG_BUF);
+      return { stdout: "", stderr: "" };
+    }
+    throw new Error(`Unexpected command: ${cmd}`);
+  };
+
+  const tiffRes = await readPngFromClipboard(tiffExec, "darwin");
+  assert.equal(tiffRes.ok, true);
+  assert.equal(tiffRes.width, 1);
+  assert.equal(tiffRes.height, 1);
+  assert.equal(tiffRes.dataUrl, `data:image/png;base64,${TINY_PNG_BASE64}`);
+  assert.equal(tiffCalls.some(([cmd]) => cmd === "/usr/bin/sips"), true);
+  for (const p of tiffSeenPaths) {
+    assert.equal(existsSync(p), false, `temp file should be cleaned up: ${p}`);
+  }
+
+  // 2. 无 PNGf 与 TIFF，命中 JPEG，自动调用 sips 转 PNG 并清理临时文件
+  const jpgSeenPaths = [];
+  const jpgExec = async (cmd, args) => {
+    if (cmd === "/usr/bin/osascript") {
+      const script = String(args[1] || "");
+      if (script.includes("«class PNGf»") || script.includes("«class TIFF»")) {
+        throw new Error("format missing");
+      }
+      if (script.includes("«class JPEG»")) {
+        const match = script.match(/POSIX file "([^"]+)"/);
+        assert.ok(match);
+        jpgSeenPaths.push(match[1]);
+        writeFileSync(match[1], Buffer.from("fake-jpeg-data"));
+        return { stdout: "", stderr: "" };
+      }
+    }
+    if (cmd === "/usr/bin/sips") {
+      jpgSeenPaths.push(args[5]);
+      writeFileSync(args[5], TINY_PNG_BUF);
+      return { stdout: "", stderr: "" };
+    }
+    throw new Error(`Unexpected command: ${cmd}`);
+  };
+
+  const jpgRes = await readPngFromClipboard(jpgExec, "darwin");
+  assert.equal(jpgRes.ok, true);
+  assert.equal(jpgRes.width, 1);
+  assert.equal(jpgRes.dataUrl, `data:image/png;base64,${TINY_PNG_BASE64}`);
+  for (const p of jpgSeenPaths) {
+    assert.equal(existsSync(p), false, `temp file should be cleaned up: ${p}`);
+  }
+
+  // 3. sips 转码失败时返回清晰错误且不泄漏临时文件
+  const failPaths = [];
+  const sipsFailExec = async (cmd, args) => {
+    if (cmd === "/usr/bin/osascript") {
+      const script = String(args[1] || "");
+      if (script.includes("«class TIFF»")) {
+        const match = script.match(/POSIX file "([^"]+)"/);
+        failPaths.push(match[1]);
+        writeFileSync(match[1], Buffer.from("bad-tiff"));
+        return { stdout: "", stderr: "" };
+      }
+      throw new Error("missing");
+    }
+    if (cmd === "/usr/bin/sips") {
+      failPaths.push(args[5]);
+      throw new Error("sips failed");
+    }
+    throw new Error("unexpected");
+  };
+  const failRes = await readPngFromClipboard(sipsFailExec, "darwin");
+  assert.equal(failRes.ok, false);
+  assert.match(failRes.error, /转换.*PNG/);
+  for (const p of failPaths) {
+    assert.equal(existsSync(p), false);
+  }
+});
+
+test("writePngFileToClipboard writes given path directly and guards platform", async () => {
+  const seen = [];
+  const resOk = await writePngFileToClipboard(
+    "/tmp/example-shot.png",
+    async (cmd, args) => {
+      seen.push([cmd, args]);
+      return { stdout: "", stderr: "" };
+    },
+    "darwin",
+  );
+  assert.equal(resOk.ok, true);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0], "/usr/bin/osascript");
+  assert.ok(seen[0][1][1].includes("/tmp/example-shot.png"));
+
+  const resWin = await writePngFileToClipboard("/tmp/example-shot.png", async () => ({}), "win32");
+  assert.equal(resWin.ok, false);
+});
+
+test("mountScreenshotRoutes uses WeakSet per webServer and supports remount after dispose", () => {
+  const makeServer = () => {
+    const map = new Map();
+    return {
+      map,
+      register(route) {
+        map.set(route.path, route.handler);
+        return () => map.delete(route.path);
+      },
+    };
+  };
+  const connection = { requestRejection: () => undefined };
+  const serverA = makeServer();
+  const serverB = makeServer();
+  let disposeA = null;
+  let disposeB = null;
+
+  assert.equal(
+    mountScreenshotRoutes({ effect(fn) { disposeA = fn(); } }, serverA, connection, DEFAULT_CONFIG),
+    true,
+  );
+  // 同一 webServer 重复挂载为幂等 no-op
+  let extraDisposeCalled = false;
+  assert.equal(
+    mountScreenshotRoutes(
+      { effect(fn) { const d = fn(); extraDisposeCalled = typeof d === "function"; } },
+      serverA,
+      connection,
+      DEFAULT_CONFIG,
+    ),
+    true,
+  );
+  assert.equal(extraDisposeCalled, false);
+  // 不同 webServer 实例互不干扰，可同时独立挂载
+  assert.equal(
+    mountScreenshotRoutes({ effect(fn) { disposeB = fn(); } }, serverB, connection, DEFAULT_CONFIG),
+    true,
+  );
+  assert.equal(serverA.map.size, 4);
+  assert.equal(serverB.map.size, 4);
+
+  // dispose serverA 后不影响 serverB，且可在同一 serverA 重新挂载
+  disposeA();
+  assert.equal(serverA.map.size, 0);
+  assert.equal(serverB.map.size, 4);
+
+  let disposeA2 = null;
+  assert.equal(
+    mountScreenshotRoutes({ effect(fn) { disposeA2 = fn(); } }, serverA, connection, DEFAULT_CONFIG),
+    true,
+  );
+  assert.equal(serverA.map.size, 4);
+
+  disposeA2();
+  disposeB();
+  assert.equal(serverA.map.size, 0);
+  assert.equal(serverB.map.size, 0);
+});
+
+test("mountScreenshotRoutes restores hidden window once and ignores stale capture on dispose", async () => {
+  const registered = new Map();
+  const webServer = {
+    register(route) {
+      registered.set(route.path, route.handler);
+      return () => registered.delete(route.path);
+    },
+  };
+  const connection = { requestRejection: () => undefined };
+  let disposeFn = null;
+
+  let resolveCapture;
+  let captureStartedResolve;
+  const captureStarted = new Promise((r) => { captureStartedResolve = r; });
+  const visibleCalls = [];
+  let abortedObserved = false;
+
+  const tmpPath = join(tmpdir(), `dsh-ss-dispose-test-${Date.now()}.png`);
+  const execImpl = async (cmd, args, opts) => {
+    if (cmd === "/usr/bin/osascript") {
+      const script = String(args[1] || "");
+      visibleCalls.push(script.includes("activate") ? "show" : "hide");
+      return { stdout: "", stderr: "" };
+    }
+    if (cmd === "/usr/sbin/screencapture") {
+      captureStartedResolve();
+      await new Promise((resolve) => {
+        resolveCapture = resolve;
+        opts?.signal?.addEventListener("abort", () => {
+          abortedObserved = true;
+          resolve();
+        });
+      });
+      // 模拟过期截屏在 abort 后仍写出了文件
+      writeFileSync(tmpPath, TINY_PNG_BUF);
+      return { stdout: "", stderr: "" };
+    }
+    return { stdout: "", stderr: "" };
+  };
+
+  mountScreenshotRoutes(
+    { effect(fn) { disposeFn = fn(); } },
+    webServer,
+    connection,
+    { ...DEFAULT_CONFIG, hideWindowByDefault: true },
+    { platform: "darwin", tmpPath, execImpl, sleepImpl: async () => {} },
+  );
+
+  let responded = false;
+  const req = {
+    method: "POST",
+    headers: {},
+    on(event, cb) {
+      if (event === "end") cb();
+    },
+  };
+  const res = {
+    writeHead() { responded = true; },
+    end() { responded = true; },
+  };
+
+  const capturePromise = registered.get("/plugins/dsh-screenshot/capture")(req, res);
+  await captureStarted;
+  // 窗口已隐藏，截图进行中突然触发插件卸载
+  assert.deepEqual(visibleCalls, ["hide"]);
+  disposeFn();
+  await Promise.resolve();
+  resolveCapture?.();
+  await capturePromise;
+
+  assert.equal(abortedObserved, true, "dispose should abort in-flight capture signal");
+  assert.deepEqual(visibleCalls, ["hide", "show"], "window should be restored exactly once");
+  assert.equal(responded, false, "stale capture callback should be ignored after dispose");
+  assert.equal(existsSync(tmpPath), false, "temporary PNG should be cleaned up");
 });
